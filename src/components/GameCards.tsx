@@ -8,7 +8,7 @@ interface Props {
 }
 
 /** Jogos em destaque (os demais aparecem em "Ver todos"). */
-const FEATURED: GameSlug[] = ['valorant', 'fortnite', 'roblox', 'brawl-stars', 'clash-royale', 'steam'];
+const FEATURED: GameSlug[] = ['valorant', 'fortnite', 'roblox', 'league-of-legends', 'steam', 'clash-royale'];
 
 /** Grade de categorias: cada card abre a página exclusiva do jogo. */
 export default function GameCards({ onSelect }: Props) {
@@ -40,7 +40,7 @@ export default function GameCards({ onSelect }: Props) {
                 <GameCover game={g.slug} alt="" iconClassName="text-5xl" imgClassName="h-full w-full object-cover transition duration-500 group-hover:scale-[1.02]" />
                 <div className="absolute inset-0 bg-gradient-to-b from-transparent via-transparent to-black/80" aria-hidden="true" />
                 <div className="absolute inset-x-0 bottom-0 p-3">
-                  <h3 className="truncate font-display text-base font-bold leading-tight">{g.label}</h3>
+                  <h3 className="truncate text-base font-bold leading-tight">{g.label}</h3>
                   <p className="truncate text-xs text-zinc-300">{g.subtitle}</p>
                 </div>
               </div>

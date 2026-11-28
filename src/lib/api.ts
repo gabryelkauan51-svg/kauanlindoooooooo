@@ -103,10 +103,16 @@ export function fetchAccountDetails(id: string | number, game: GameSlug, signal?
   return call<AccountDetailsResponse>('account-details', { query: { id: String(id), game }, signal });
 }
 
-export function createCheckout(accountId: string | number, game: GameSlug, title?: string) {
+/** Dados do aceite dos Termos (obrigatório: o servidor recusa a compra sem ele). */
+export interface TermsAcceptance {
+  termsAccepted: boolean;
+  termsVersion: string;
+}
+
+export function createCheckout(accountId: string | number, game: GameSlug, title: string | undefined, terms: TermsAcceptance) {
   return call<CheckoutResponse>('create-checkout', {
     method: 'POST',
-    body: { accountId: String(accountId), game, title },
+    body: { accountId: String(accountId), game, title, termsAccepted: terms.termsAccepted ? 'true' : 'false', termsVersion: terms.termsVersion },
   });
 }
 
@@ -131,9 +137,14 @@ export function fetchOrderStatus(order: { orderId?: string | null; externalRef?:
  * `wallet_purchase` (service role), que trava o saldo, valida o cupom, debita e registra o pedido.
  * O navegador nunca debita saldo nem grava pedidos por conta própria.
  */
-export function walletCheckout(accountId: string | number, game: GameSlug, title: string | undefined, coupon: string | null) {
+export function walletCheckout(accountId: string | number, game: GameSlug, title: string | undefined, coupon: string | null, terms: TermsAcceptance) {
   return call<WalletCheckoutResponse>('wallet-checkout', {
     method: 'POST',
-    body: { accountId: String(accountId), game, title, coupon: coupon ?? undefined },
+    body: { accountId: String(accountId), game, title, coupon: coupon ?? undefined, termsAccepted: terms.termsAccepted ? 'true' : 'false', termsVersion: terms.termsVersion },
   });
+}
+
+/** Ações do painel (o servidor confere se quem chama é dono da loja). */
+export function adminAction<T = any>(action: 'wallet_queue' | 'refund', payload: Record<string, unknown> = {}) {
+  return call<T>('admin-actions', { method: 'POST', body: { action, ...payload } });
 }

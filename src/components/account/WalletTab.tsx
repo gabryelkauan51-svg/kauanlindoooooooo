@@ -39,7 +39,7 @@ const fmtDate = (iso: string) => {
 
 function Arrow({ up }: { up: boolean }) {
   return (
-    <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border ${up ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300' : 'border-line bg-bg text-zinc-400'}`} aria-hidden="true">
+    <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full border ${up ? 'border-mint/30 bg-mint/10 text-mint' : 'border-line bg-bg text-zinc-400'}`} aria-hidden="true">
       <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
         {up ? <path d="M12 19V5M6 11l6-6 6 6" /> : <path d="M12 5v14M6 13l6 6 6-6" />}
       </svg>
@@ -111,10 +111,12 @@ export default function WalletTab({ profile, orders, refreshKey }: Props) {
                     <Arrow up={up} />
                     <span className="min-w-0">
                       <span className="block truncate font-semibold">{describe(t)}</span>
-                      <span className="block text-xs text-zinc-500">{fmtDate(t.created_at)}</span>
+                      <span className="block text-xs text-zinc-500">
+                        {fmtDate(t.created_at)} · <span className="font-mono">#{String(t.id).slice(0, 8).toUpperCase()}</span> · <span className="text-mint">Concluída</span>
+                      </span>
                     </span>
                   </span>
-                  <span className={`shrink-0 font-bold ${up ? 'text-emerald-300' : 'text-zinc-200'}`}>
+                  <span className={`shrink-0 font-bold ${up ? 'text-mint' : 'text-zinc-200'}`}>
                     {up ? '+' : '-'}
                     {formatBRL(Math.abs(t.amount))}
                   </span>

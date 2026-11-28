@@ -1,9 +1,10 @@
+import { PIX_WINDOW_MINUTES } from './config';
 import type { DbOrder } from '../types';
 
 export type DisplayStatus = 'pending' | 'paid' | 'delivered' | 'expired';
 
 /** Prazo para pagar o Pix de um pedido. */
-export const PIX_WINDOW_MS = 30 * 60 * 1000;
+export const PIX_WINDOW_MS = PIX_WINDOW_MINUTES * 60 * 1000;
 
 export const STATUS_LABEL: Record<DisplayStatus, string> = {
   pending: 'Aguardando Pagamento',
@@ -14,8 +15,8 @@ export const STATUS_LABEL: Record<DisplayStatus, string> = {
 
 /**
  * Momento em que o Pix do pedido deixa de valer.
- * Usa o `expiresAt` do checkout quando existe; senão, 30 minutos após a criação do pedido.
- * O menor dos dois vale (o prazo exibido nunca passa de 30 minutos).
+ * Usa o `expiresAt` do checkout quando existe; senão, PIX_WINDOW_MINUTES após a criação do pedido.
+ * O menor dos dois vale. Depois do prazo o pedido continua sendo conferido (pagamento atrasado é liberado).
  */
 export function pixDeadline(o: Pick<DbOrder, 'checkout' | 'created_at'>): number | null {
   const created = Date.parse(o.created_at ?? '');
@@ -23,6 +24,13 @@ export function pixDeadline(o: Pick<DbOrder, 'checkout' | 'created_at'>): number
   const byCheckout = o.checkout?.expiresAt ? Date.parse(o.checkout.expiresAt) : NaN;
   const options = [byWindow, byCheckout].filter((n) => Number.isFinite(n));
   return options.length ? Math.min(...options) : null;
+}
+
+/** Pedido ainda pendente no banco mas que vale conferir (pagamento pode ter chegado depois do prazo). */
+export function needsLateCheck(o: Pick<DbOrder, 'status' | 'created_at' | 'checkout'>, now = Date.now()): boolean {
+  if (o.status !== 'pending' || !o.checkout?.externalRef) return false;
+  const created = Date.parse(o.created_at ?? '');
+  return Number.isFinite(created) && now - created < 6 * 60 * 60 * 1000;
 }
 
 export function displayStatus(o: Pick<DbOrder, 'status' | 'checkout' | 'created_at'>, now = Date.now()): DisplayStatus {

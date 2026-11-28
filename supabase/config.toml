@@ -18,3 +18,10 @@ verify_jwt = false
 
 [functions.create-deposit]
 verify_jwt = false
+
+# Compra com saldo e painel do dono: conferem login (e dono) por dentro da função.
+[functions.wallet-checkout]
+verify_jwt = false
+
+[functions.admin-actions]
+verify_jwt = false

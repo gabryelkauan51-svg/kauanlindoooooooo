@@ -11,7 +11,7 @@ const corsHeaders: Record<string, string> = {
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    headers: { ...corsHeaders, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
   });
 }
 
@@ -60,12 +60,37 @@ class LegasError extends Error {
   }
 }
 
-/** Margem de lucro em %. Steam usa 70% (STEAM_MARGIN_PERCENT, padrão 70); os demais usam LEGAS_MARGIN_PERCENT. */
+// ---------- Margem de revenda (markup sobre o custo do fornecedor) ----------
+// Fórmula ORIGINAL preservada: preço = custo × (1 + margem/100).
+// A margem vem de public.store_settings (painel do dono). Se lá estiver vazio (NULL) ou a
+// tabela não existir, vale o secret de antes: LEGAS_MARGIN_PERCENT / STEAM_MARGIN_PERCENT.
+let MARGIN_CACHE: { general: number | null; steam: number | null; at: number } | null = null;
+
+async function loadMarginSettings(): Promise<void> {
+  if (MARGIN_CACHE && Date.now() - MARGIN_CACHE.at < 60_000) return;
+  try {
+    const url = Deno.env.get('SUPABASE_URL');
+    const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    if (!url || !key) return;
+    const db = createClient(url, key, { auth: { persistSession: false } });
+    const { data, error } = await db.from('store_settings').select('margin_percent, steam_margin_percent').eq('id', 1).maybeSingle();
+    if (error) throw error;
+    const num = (v: unknown) => (v === null || v === undefined || v === '' ? null : Number(v));
+    MARGIN_CACHE = { general: num(data?.margin_percent), steam: num(data?.steam_margin_percent), at: Date.now() };
+  } catch {
+    MARGIN_CACHE = { general: null, steam: null, at: Date.now() };
+  }
+}
+
+/** Margem em %. Prioridade: painel do dono → secret. Steam usa STEAM_MARGIN_PERCENT (padrão 70). */
 function getMarginPercent(game?: string): number {
+  const ok = (n: number | null | undefined): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
   if (game === 'steam') {
+    if (ok(MARGIN_CACHE?.steam)) return MARGIN_CACHE!.steam!;
     const st = Number(Deno.env.get('STEAM_MARGIN_PERCENT') ?? 70);
     return Number.isFinite(st) && st >= 0 ? st : 70;
   }
+  if (ok(MARGIN_CACHE?.general)) return MARGIN_CACHE!.general!;
   const n = Number(Deno.env.get('LEGAS_MARGIN_PERCENT'));
   return Number.isFinite(n) && n >= 0 ? n : 0;
 }
@@ -219,6 +244,38 @@ function normalizeStatus(raw: unknown): 'paid' | 'failed' | 'pending' {
   return 'pending';
 }
 
+/** Registra um evento do pedido (ignora se a migração 003 ainda não foi aplicada). */
+async function logEvent(admin: any, orderId: string, userId: string, kind: string, message: string) {
+  try {
+    await admin.from('order_events').insert({ order_id: orderId, user_id: userId, kind, message });
+  } catch {
+    /* tabela ausente: segue */
+  }
+}
+
+/** Favorita automaticamente a conta comprada, com o snapshot do anúncio. Sem duplicar. */
+async function favoritePurchased(admin: any, row: any, userId: string) {
+  try {
+    const snap = row.listing_snapshot?.account ?? {};
+    const snapshot = {
+      title: row.title ?? snap.title ?? null,
+      image: snap.image ?? snap.imageUrl ?? snap.image_url ?? null,
+      price: row.final_price ?? null,
+      purchased: true,
+      order_row_id: row.id,
+    };
+    const { data: fav } = await admin
+      .from('user_favorites').select('id').eq('user_id', userId).eq('game', row.game).eq('item_id', row.account_id).maybeSingle();
+    if (fav) {
+      await admin.from('user_favorites').update({ order_id: row.id, snapshot }).eq('id', fav.id);
+    } else {
+      await admin.from('user_favorites').insert({ user_id: userId, game: row.game, item_id: row.account_id, snapshot, order_id: row.id });
+    }
+  } catch {
+    /* coluna order_id ausente (sem 003): não bloqueia a entrega */
+  }
+}
+
 Deno.serve(async (req) => {
   const pre = preflight(req);
   if (pre) return pre;
@@ -232,8 +289,8 @@ Deno.serve(async (req) => {
     const externalRef = p.externalRef?.trim();
     if (!orderId && !externalRef) return json({ error: 'Informe "orderId" ou "externalRef".' }, 400);
 
-    // O pedido precisa ser deste cliente.
-    let q = auth.admin.from('user_orders').select('id, external_ref, order_id, status, delivery').eq('user_id', auth.user.id);
+    // O pedido precisa ser deste cliente. "*" funciona com ou sem as colunas da migração 003.
+    let q = auth.admin.from('user_orders').select('*').eq('user_id', auth.user.id);
     q = externalRef ? q.eq('external_ref', externalRef) : q.eq('order_id', orderId!);
     const { data: row } = await q.maybeSingle();
     if (!row) return json({ status: 'pending', found: false });
@@ -242,6 +299,7 @@ Deno.serve(async (req) => {
     if (row.status === 'delivered' && row.delivery) {
       return json({ status: 'paid', found: true, delivered: true, credentials: row.delivery });
     }
+    if (!row.order_id && !orderId && !row.external_ref) return json({ status: row.status === 'paid' ? 'paid' : 'pending', found: true });
 
     const lookupId = row.order_id || orderId;
     const data = await legasFetch('/orders', { query: { id: lookupId, orderId: lookupId, externalRef: row.external_ref } });
@@ -256,31 +314,51 @@ Deno.serve(async (req) => {
       const oref = String(pick(o, ['externalRef', 'external_ref']) ?? '');
       return (row.order_id && oid === String(row.order_id)) || (row.external_ref && oref === row.external_ref);
     });
-    if (!order) return json({ status: 'pending', found: true });
+    if (!order) return json({ status: row.status === 'paid' ? 'paid' : 'pending', found: true });
 
     const rawStatus = pick(order, ['status', 'paymentStatus', 'payment_status']);
     const status = normalizeStatus(rawStatus);
+    const isWallet = row.payment_method === 'wallet';
 
     if (status === 'failed') {
-      await auth.admin.from('user_orders').update({ status: 'failed' }).eq('id', row.id).neq('status', 'delivered');
+      if (isWallet) {
+        // Cliente já pagou com saldo: NÃO cancela sozinho. Marca para o dono conciliar/estornar.
+        await auth.admin.from('user_orders').update({ supplier_status: 'failed', last_error: `Fornecedor: ${String(rawStatus ?? 'falhou')}` }).eq('id', row.id);
+        await logEvent(auth.admin, row.id, auth.user.id, 'supplier_error', 'Compra no fornecedor não concluída; aguardando o suporte.');
+        return json({ status: 'paid', found: true, rawStatus, supplierFailed: true });
+      }
+      await auth.admin.from('user_orders').update({ status: 'failed' }).eq('id', row.id).eq('status', 'pending');
       return json({ status, found: true, rawStatus });
     }
-    if (status !== 'paid') return json({ status, found: true, rawStatus });
+    if (status !== 'paid') return json({ status: isWallet ? 'paid' : status, found: true, rawStatus });
 
     const credentials = pick(order, [
       'credentials', 'delivery.credentials', 'delivery',
       'account.credentials', 'deliveredAccount', 'account',
     ]);
+    const now = new Date().toISOString();
+    const firstPaid = row.status === 'pending' || row.status === 'failed';
 
     if (credentials !== null) {
-      // Só grava a entrega se ainda não houver uma salva.
-      await auth.admin
-        .from('user_orders')
-        .update({ status: 'delivered', delivery: credentials, delivered_at: new Date().toISOString() })
-        .eq('id', row.id)
-        .is('delivery', null);
-    } else {
-      await auth.admin.from('user_orders').update({ status: 'paid' }).eq('id', row.id).eq('status', 'pending');
+      // Só grava a entrega se ainda não houver uma salva (idempotente).
+      const upd: Record<string, unknown> = { status: 'delivered', delivery: credentials, delivered_at: now };
+      if ('paid_at' in row && !row.paid_at) upd.paid_at = now;
+      if ('supplier_status' in row) upd.supplier_status = 'delivered';
+      const { data: changed } = await auth.admin.from('user_orders').update(upd).eq('id', row.id).is('delivery', null).select('id');
+      if (changed && changed.length) {
+        if (firstPaid) await logEvent(auth.admin, row.id, auth.user.id, 'paid', 'Pagamento confirmado');
+        await logEvent(auth.admin, row.id, auth.user.id, 'delivered', 'Conta entregue');
+        await favoritePurchased(auth.admin, row, auth.user.id);
+      }
+    } else if (firstPaid) {
+      const upd: Record<string, unknown> = { status: 'paid' };
+      if ('paid_at' in row) upd.paid_at = now;
+      if ('supplier_status' in row) upd.supplier_status = 'processing';
+      const { data: changed } = await auth.admin.from('user_orders').update(upd).eq('id', row.id).in('status', ['pending', 'failed']).select('id');
+      if (changed && changed.length) {
+        await logEvent(auth.admin, row.id, auth.user.id, 'paid', 'Pagamento confirmado; aguardando a entrega do fornecedor');
+        await favoritePurchased(auth.admin, row, auth.user.id);
+      }
     }
 
     return json({ status: 'paid', found: true, rawStatus, delivered: credentials !== null, credentials });

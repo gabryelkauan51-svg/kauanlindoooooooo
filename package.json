@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:unit": "esbuild tests/unit.test.ts --bundle --platform=node --format=esm --outfile=.tmp/unit.test.mjs --define:import.meta.env={} --log-level=warning && node --test .tmp/unit.test.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.45.4",

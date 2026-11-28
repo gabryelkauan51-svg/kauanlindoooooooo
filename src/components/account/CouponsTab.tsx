@@ -1,161 +1,209 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import Spinner from '../Spinner';
 import { useAuth } from '../../auth/AuthContext';
-import { createCoupon, deleteCoupon, listCoupons, setCouponActive, updateProfile, validateCoupon } from '../../lib/db';
-import type { DbCoupon } from '../../types';
+import { checkCoupon, couponReason, myCoupons, updateProfile, type MyCoupon } from '../../lib/db';
+import { couponTone, fixedTone } from '../../lib/coupons';
+import { copyText, formatBRL } from '../../lib/format';
+import { gameInfo } from '../../lib/games';
+import type { GameSlug } from '../../types';
 
-const input = 'rounded-lg border border-line bg-bg px-3 py-2 text-sm text-white placeholder:text-zinc-600 focus:border-brand focus:outline-none';
+const STATUS: Record<MyCoupon['status'], { label: string; cls: string }> = {
+  available: { label: 'Disponível', cls: 'text-mint' },
+  used: { label: 'Usado', cls: 'text-zinc-500' },
+  expired: { label: 'Expirado', cls: 'text-zinc-500' },
+  exhausted: { label: 'Esgotado', cls: 'text-zinc-500' },
+  scheduled: { label: 'Em breve', cls: 'text-amber-300' },
+};
 
-function OwnerCoupons() {
-  const [list, setList] = useState<DbCoupon[]>([]);
-  const [code, setCode] = useState('');
-  const [percent, setPercent] = useState('20');
-  const [msg, setMsg] = useState<string | null>(null);
+const date = (d: string | null) => (d ? new Date(d).toLocaleDateString('pt-BR') : null);
 
-  const load = () => listCoupons().then(setList).catch((e: Error) => setMsg(e.message));
-  useEffect(() => { load(); }, []);
-
-  const create = async (e: FormEvent) => {
-    e.preventDefault();
-    const p = Math.round(Number(percent));
-    if (!code.trim() || !Number.isFinite(p) || p < 1 || p > 99) {
-      setMsg('Informe o código e um percentual entre 1 e 99.');
-      return;
-    }
-    try {
-      await createCoupon(code, p);
-      setCode('');
-      setMsg(null);
-      await load();
-    } catch (err) {
-      setMsg((err as Error).message.includes('duplicate') ? 'Já existe um cupom com esse código.' : (err as Error).message);
-    }
-  };
-
+function CouponCard({ c, active, onUse }: { c: MyCoupon; active: boolean; onUse: (code: string) => void }) {
+  const tone = c.kind === 'fixed' ? fixedTone(c.amount_off, c.min_purchase) : couponTone(c.percent, c.source === 'reward' ? c.tier_color : null);
+  const off = c.kind === 'fixed' ? formatBRL(c.amount_off ?? 0) : `${c.percent ?? 0}%`;
+  const st = STATUS[c.status] ?? STATUS.available;
+  const usable = c.status === 'available';
+  const [copied, setCopied] = useState(false);
   return (
-    <section className="space-y-4 rounded-2xl border border-line bg-card p-5" aria-label="Gerenciar cupons">
-      <div>
-        <h3 className="text-base font-bold">Gerenciar cupons</h3>
-        <p className="text-xs text-zinc-500">Só você, dono da loja, vê esta área.</p>
+    <li
+      className={`relative overflow-hidden rounded-card border bg-card p-4 ${usable ? '' : 'opacity-60'}`}
+      style={{ borderColor: `${tone.color}40` }}
+    >
+      <span className="absolute inset-y-0 left-0 w-1" style={{ background: tone.color }} aria-hidden="true" />
+      <div className="flex items-start justify-between gap-3 pl-2">
+        <div className="min-w-0">
+          <p className="text-2xl font-bold" style={{ color: tone.color }}>{off} <span className="text-sm font-semibold text-zinc-300">OFF</span></p>
+          <p className="mt-0.5 truncate text-sm font-semibold text-white">{c.name || (c.source === 'reward' ? `Recompensa ${c.tier_name ?? ''}` : 'Cupom de desconto')}</p>
+          {c.description && <p className="mt-0.5 line-clamp-2 text-xs text-muted">{c.description}</p>}
+        </div>
+        <span className={`shrink-0 text-[11px] font-semibold ${st.cls}`}>{st.label}</span>
       </div>
 
-      <form onSubmit={create} className="flex flex-wrap items-end gap-3">
-        <div>
-          <label htmlFor="nc" className="mb-1 block text-xs font-semibold text-zinc-400">Código</label>
-          <input id="nc" value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="LANCAMENTO20" className={`${input} w-44`} />
-        </div>
-        <div>
-          <label htmlFor="np" className="mb-1 block text-xs font-semibold text-zinc-400">Desconto (%)</label>
-          <input id="np" type="number" min={1} max={99} value={percent} onChange={(e) => setPercent(e.target.value)} className={`${input} w-24`} />
-        </div>
-        <button type="submit" className="rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white transition hover:bg-brand-light hover:text-bg">Criar cupom</button>
-      </form>
-      {msg && <p role="alert" className="text-sm text-zinc-300">{msg}</p>}
+      <div className="mt-3 flex flex-wrap gap-x-3 gap-y-1 pl-2 text-[11px] text-muted">
+        {c.personal && <span>{c.source === 'reward' ? `Nível ${c.tier_name ?? ''}` : 'Pessoal'}</span>}
+        {c.min_purchase ? <span>Mínimo {formatBRL(c.min_purchase)}</span> : null}
+        {c.expires_at && <span>Válido até {date(c.expires_at)}</span>}
+        {c.starts_at && c.status === 'scheduled' && <span>Começa em {date(c.starts_at)}</span>}
+        {c.games && c.games.length > 0 && <span>Vale para {c.games.map((g) => gameInfo(g as GameSlug).label).join(', ')}</span>}
+      </div>
 
-      {list.length === 0 ? (
-        <p className="text-sm text-zinc-500">Nenhum cupom criado.</p>
-      ) : (
-        <ul className="divide-y divide-line overflow-hidden rounded-xl border border-line">
-          {list.map((c) => (
-            <li key={c.id} className="flex flex-wrap items-center justify-between gap-3 bg-bg px-4 py-3">
-              <span>
-                <span className="font-mono text-sm font-bold">{c.code}</span>
-                <span className="ml-2 text-sm text-zinc-400">{c.percent}% de desconto</span>
-              </span>
-              <span className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={async () => { await setCouponActive(c.id, !c.active); load(); }}
-                  aria-pressed={c.active}
-                  className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${c.active ? 'border-pix/40 text-pix' : 'border-line text-zinc-400'}`}
-                >
-                  {c.active ? 'Ativo' : 'Inativo'}
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => { if (window.confirm(`Excluir o cupom ${c.code}?`)) { await deleteCoupon(c.id); load(); } }}
-                  className="rounded-lg border border-line px-3 py-1.5 text-xs font-semibold text-zinc-300 transition hover:border-red-500/60"
-                >
-                  Excluir
-                </button>
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
+      <div className="mt-3 flex items-center gap-2 pl-2">
+        <code className="min-w-0 flex-1 truncate rounded-lg border border-dashed border-line bg-bg px-3 py-1.5 font-mono text-sm text-zinc-200">{c.code}</code>
+        <button
+          type="button"
+          onClick={async () => { if (await copyText(c.code)) { setCopied(true); setTimeout(() => setCopied(false), 1500); } }}
+          className="rounded-lg border border-line px-3 py-1.5 text-xs font-semibold text-zinc-300 transition hover:border-zinc-500 hover:text-white"
+        >
+          {copied ? 'Copiado' : 'Copiar'}
+        </button>
+        {usable && (
+          <button
+            type="button"
+            disabled={active}
+            onClick={() => onUse(c.code)}
+            className="rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-brand-dark disabled:bg-field disabled:text-mint"
+          >
+            {active ? 'Ativo' : 'Usar'}
+          </button>
+        )}
+      </div>
+    </li>
   );
 }
 
+/** Cupons do cliente: ativar um código (à esquerda) e lista de públicos + pessoais (à direita). */
 export default function CouponsTab() {
-  const { profile, setProfile, isOwner } = useAuth();
+  const { profile, setProfile } = useAuth();
+  const [list, setList] = useState<MyCoupon[] | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [code, setCode] = useState('');
-  const [found, setFound] = useState<{ code: string; percent: number } | null>(null);
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const activeCode = profile?.active_coupon?.toUpperCase() ?? null;
 
-  const validate = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!code.trim()) return;
+  const load = () => {
+    setLoadError(null);
+    myCoupons().then(setList).catch(() => {
+      setList([]);
+      setLoadError('Não foi possível carregar seus cupons agora.');
+    });
+  };
+  useEffect(load, []);
+
+  const activate = async (raw: string) => {
+    if (!profile) return;
+    const c = raw.trim().toUpperCase();
+    if (!c) return;
     setBusy(true);
     setMsg(null);
-    setFound(null);
     try {
-      const c = await validateCoupon(code);
-      if (c) setFound(c);
-      else setMsg('Cupom inválido ou desativado.');
-    } catch (err) {
-      setMsg((err as Error).message);
+      // Sem valor nem jogo: compra mínima e jogos são conferidos no checkout.
+      const check = await checkCoupon(c, null, null);
+      if (!check.ok) {
+        setMsg({ ok: false, text: couponReason(check) });
+        return;
+      }
+      await updateProfile(profile.id, { active_coupon: check.code ?? c });
+      setProfile({ ...profile, active_coupon: check.code ?? c });
+      setCode('');
+      setMsg({ ok: true, text: `Cupom ${check.code ?? c} ativo. Ele aparece aplicado no checkout.` });
+    } catch (e) {
+      setMsg({ ok: false, text: (e as Error).message });
     } finally {
       setBusy(false);
     }
   };
 
-  const apply = async (c: string | null) => {
+  const removeActive = async () => {
     if (!profile) return;
-    try {
-      await updateProfile(profile.id, { active_coupon: c });
-      setProfile({ ...profile, active_coupon: c });
-      setMsg(c ? `Cupom ${c} salvo na sua conta.` : 'Cupom removido.');
-      setFound(null);
-      setCode('');
-    } catch (err) {
-      setMsg((err as Error).message);
-    }
+    await updateProfile(profile.id, { active_coupon: null }).catch(() => undefined);
+    setProfile({ ...profile, active_coupon: null });
+    setMsg(null);
   };
 
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    activate(code);
+  };
+
+  const personal = (list ?? []).filter((c) => c.personal);
+  const publics = (list ?? []).filter((c) => !c.personal);
+
   return (
-    <div className="space-y-5">
-      <section className="space-y-4 rounded-2xl border border-line bg-card p-5" aria-label="Usar cupom">
-        <div>
-          <h3 className="text-base font-bold">Usar um cupom</h3>
-          <p className="text-sm text-zinc-400">Digite o código para ver o desconto. O cupom de lançamento dá 20% de desconto.</p>
-        </div>
+    <div className="grid gap-5 lg:grid-cols-[20rem_minmax(0,1fr)]">
+      <div className="space-y-4 lg:sticky lg:top-24 lg:self-start">
+        <section className="rounded-card border border-line bg-card p-5">
+          <h2 className="text-base font-bold">Resgatar cupom</h2>
+          <p className="mt-1 text-xs text-muted">O cupom ativo é aplicado no checkout. Cupons não se somam.</p>
+          <form onSubmit={submit} className="mt-4 flex gap-2">
+            <label htmlFor="cpn" className="sr-only">Código do cupom</label>
+            <input
+              id="cpn"
+              value={code}
+              onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 40))}
+              placeholder="Digite o código"
+              className="min-w-0 flex-1 rounded-lg border border-line bg-field px-3 py-2.5 font-mono text-sm text-white placeholder:font-sans placeholder:text-zinc-600 focus:border-brand/60 focus:outline-none"
+            />
+            <button type="submit" disabled={busy || !code.trim()} className="rounded-lg bg-brand px-4 text-sm font-semibold text-white transition hover:bg-brand-dark disabled:opacity-50">
+              {busy ? <Spinner className="h-4 w-4" /> : 'Ativar'}
+            </button>
+          </form>
+          {msg && <p role={msg.ok ? 'status' : 'alert'} className={`mt-2 text-xs ${msg.ok ? 'text-mint' : 'text-red-300'}`}>{msg.text}</p>}
 
-        {profile?.active_coupon && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-pix/30 bg-pix/10 p-3 text-sm">
-            <span>Cupom ativo na conta: <strong className="font-mono">{profile.active_coupon}</strong></span>
-            <button type="button" onClick={() => apply(null)} className="rounded-lg border border-line px-3 py-1.5 text-xs font-semibold text-zinc-200 transition hover:border-zinc-500">Remover</button>
-          </div>
+          {activeCode && (
+            <div className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-mint/25 bg-mint/[0.06] px-3 py-2.5">
+              <div className="min-w-0">
+                <p className="text-[11px] text-muted">Cupom ativo</p>
+                <p className="truncate font-mono text-sm font-semibold text-mint">{activeCode}</p>
+              </div>
+              <button type="button" onClick={removeActive} className="text-xs font-medium text-zinc-400 hover:text-white">Remover</button>
+            </div>
+          )}
+        </section>
+
+        <section className="rounded-card border border-line bg-card p-5 text-xs leading-relaxed text-muted">
+          <p className="mb-2 text-sm font-semibold text-zinc-200">Cores dos cupons</p>
+          <ul className="grid grid-cols-2 gap-1.5">
+            {[['1–5%', 1], ['6–10%', 8], ['11–20%', 15], ['21–30%', 25], ['31–49%', 40], ['50–100%', 60]].map(([l, p]) => (
+              <li key={l as string} className="flex items-center gap-2"><span className="h-2.5 w-2.5 rounded-full" style={{ background: couponTone(p as number).color }} />{l}</li>
+            ))}
+          </ul>
+          <p className="mt-2">Cupons de recompensa usam a cor do nível.</p>
+        </section>
+      </div>
+
+      <div className="min-w-0 space-y-6">
+        {list === null ? (
+          <p className="flex items-center gap-2 py-10 text-sm text-muted"><Spinner className="h-4 w-4" /> Carregando cupons…</p>
+        ) : (
+          <>
+            {loadError && (
+              <div role="alert" className="rounded-card border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-200">
+                {loadError} <button type="button" onClick={load} className="ml-2 underline">Tentar de novo</button>
+              </div>
+            )}
+            <section aria-labelledby="cp-mine">
+              <h2 id="cp-mine" className="mb-3 flex items-center gap-2 text-base font-bold">
+                Meus cupons <span className="rounded-full border border-line bg-card px-2 text-xs text-muted">{personal.length}</span>
+              </h2>
+              {personal.length === 0 ? (
+                <p className="rounded-card border border-line bg-card p-5 text-sm text-muted">Você ainda não tem cupons pessoais. Eles aparecem aqui quando você resgata uma recompensa no Ranking.</p>
+              ) : (
+                <ul className="grid gap-3 sm:grid-cols-2">{personal.map((c) => <CouponCard key={c.id} c={c} active={activeCode === c.code.toUpperCase()} onUse={activate} />)}</ul>
+              )}
+            </section>
+            <section aria-labelledby="cp-pub">
+              <h2 id="cp-pub" className="mb-3 flex items-center gap-2 text-base font-bold">
+                Cupons da loja <span className="rounded-full border border-line bg-card px-2 text-xs text-muted">{publics.length}</span>
+              </h2>
+              {publics.length === 0 ? (
+                <p className="rounded-card border border-line bg-card p-5 text-sm text-muted">Nenhum cupom público disponível agora.</p>
+              ) : (
+                <ul className="grid gap-3 sm:grid-cols-2">{publics.map((c) => <CouponCard key={c.id} c={c} active={activeCode === c.code.toUpperCase()} onUse={activate} />)}</ul>
+              )}
+            </section>
+          </>
         )}
-
-        <form onSubmit={validate} className="flex flex-wrap gap-3">
-          <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="Código do cupom" aria-label="Código do cupom" className={`${input} min-w-0 flex-1`} />
-          <button type="submit" disabled={busy || !code.trim()} className="rounded-lg bg-brand px-5 py-2 text-sm font-semibold text-white transition hover:bg-brand-light hover:text-bg disabled:opacity-60">
-            {busy ? 'Validando…' : 'Validar'}
-          </button>
-        </form>
-
-        {found && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-bg p-3 text-sm">
-            <span><strong className="font-mono">{found.code}</strong> · {found.percent}% de desconto</span>
-            <button type="button" onClick={() => apply(found.code)} className="rounded-lg bg-pix px-4 py-1.5 text-xs font-bold text-white transition hover:bg-pix-dark">Usar este cupom</button>
-          </div>
-        )}
-        {msg && <p role="status" className="text-sm text-zinc-300">{msg}</p>}
-        <p className="text-xs text-zinc-500">O desconto é aplicado nas compras pagas com o saldo da carteira.</p>
-      </section>
-
-      {isOwner && <OwnerCoupons />}
+      </div>
     </div>
   );
 }

@@ -326,6 +326,8 @@ export interface InventoryItem {
   badge: string | null;
   /** Série/coleção (ex.: "Icon Series", "Frozen"), quando o fornecedor informa. */
   series: string | null;
+  /** Identificadores brutos de raridade (UUID oficial do content tier, cor oficial etc.). */
+  tierRefs: string[];
 }
 
 function pickStr(s: Record<string, unknown>, keys: string[]): string | null {
@@ -357,12 +359,25 @@ const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 export function toInventoryItem(s: Skin): InventoryItem {
   if (typeof s === 'string') {
-    return { name: s, image: null, category: null, rarity: null, color: rarityColor(null), extra: null, isKnife: false, badge: null, series: null };
+    return { name: s, image: null, category: null, rarity: null, color: rarityColor(null), extra: null, isKnife: false, badge: null, series: null, tierRefs: [] };
   }
   const rarityRaw = pickStr(s, ['rarity', 'rarityName', 'rarity_name', 'tier', 'tierName', 'quality']);
   const categoryRaw = pickStr(s, ['category', 'categoryName', 'category_name', 'type', 'kind', 'group', 'itemType', 'item_type', 'slot']);
   const category = categoryRaw ? capitalize(categoryRaw.replace(/[_-]+/g, ' ')) : null;
-  const rarity = rarityRaw && !/^[0-9a-f-]{20,}$/i.test(rarityRaw) ? capitalize(rarityRaw) : null;
+  // UUIDs/cores oficiais não são nomes de raridade: guardados em tierRefs para o mapeamento oficial.
+  const looksId = (v: string) => /^[0-9a-f-]{20,}$/i.test(v) || /^#?[0-9a-f]{6}([0-9a-f]{2})?$/i.test(v);
+  const rarity = rarityRaw && !looksId(rarityRaw) ? capitalize(rarityRaw) : null;
+  const tierRefs: string[] = [];
+  for (const k of ['contentTierUuid', 'content_tier_uuid', 'contentTier', 'content_tier', 'contentTierId', 'tierUuid', 'tier_uuid', 'rarityUuid', 'rarity_uuid', 'rarityId', 'rarity_id', 'rarity', 'tier', 'highlightColor', 'highlight_color', 'rarityColor', 'rarity_color']) {
+    const v = s[k];
+    if (typeof v === 'string' && v.trim()) tierRefs.push(v.trim().toLowerCase());
+    else if (v && typeof v === 'object') {
+      const o = v as Record<string, unknown>;
+      for (const kk of ['uuid', 'id', 'devName', 'name', 'displayName', 'highlightColor']) {
+        if (typeof o[kk] === 'string' && (o[kk] as string).trim()) tierRefs.push((o[kk] as string).trim().toLowerCase());
+      }
+    }
+  }
   const name = pickStr(s, ['name', 'title', 'displayName', 'display_name']) ?? 'Item';
   const extra = pickStr(s, ['weapon', 'champion', 'agent']);
   const isKnife = /(faca|knife|melee)/i.test(`${categoryRaw ?? ''} ${extra ?? ''}`);
@@ -379,6 +394,7 @@ export function toInventoryItem(s: Skin): InventoryItem {
     isKnife,
     badge: isKnife ? 'Faca' : rarity ?? category,
     series,
+    tierRefs,
   };
 }
 

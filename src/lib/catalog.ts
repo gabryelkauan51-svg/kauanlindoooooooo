@@ -3,12 +3,13 @@ import { parsePrice, pickPrice } from './format';
 import type { Account, Order } from '../types';
 
 export const ORDER_OPTIONS: { value: Order; label: string }[] = [
-  { value: 'relevance', label: 'Relevância' },
-  { value: 'best_selling', label: 'Mais vendidos' },
-  { value: 'newest', label: 'Novidades' },
   { value: 'price_asc', label: 'Menor preço' },
   { value: 'price_desc', label: 'Maior preço' },
+  { value: 'newest', label: 'Mais recentes' },
 ];
+
+export const DEFAULT_ORDER: Order = 'price_asc';
+export const isOrder = (v: string | null): v is Order => ORDER_OPTIONS.some((o) => o.value === v);
 
 export const isPriceOrder = (o: Order) => o === 'price_asc' || o === 'price_desc';
 

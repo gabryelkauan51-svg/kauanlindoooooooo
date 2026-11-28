@@ -2,12 +2,18 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { providerLabel, useAuth } from '../auth/AuthContext';
 import { formatBRL } from '../lib/format';
 
-export type AccountTab = 'orders' | 'wallet' | 'favorites' | 'coupons' | 'profile' | 'followers';
+import { DISCORD_URL } from '../lib/config';
+export type { AccountTab } from '../lib/router';
+import type { AccountTab } from '../lib/router';
 
-export const DISCORD_SUPPORT = 'https://discord.gg/DHF79qZXCG';
+export const DISCORD_SUPPORT = DISCORD_URL;
 
 interface Props {
   onOpen: (tab: AccountTab) => void;
+  /** Dono da loja: mostra o atalho do painel. */
+  isOwner?: boolean;
+  onAdmin?: () => void;
+  onRanking?: () => void;
 }
 
 const ic = { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor', strokeWidth: 1.8, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true } as const;
@@ -15,7 +21,8 @@ const ic = { width: 16, height: 16, viewBox: '0 0 24 24', fill: 'none', stroke: 
 const ICONS: Record<string, ReactNode> = {
   orders: <svg {...ic}><path d="M6 7h12l-1 12H7L6 7z" /><path d="M9 7a3 3 0 0 1 6 0" /></svg>,
   wallet: <svg {...ic}><rect x="3" y="6" width="18" height="13" rx="2.500" /><path d="M16 12.500h2M3 10h18" /></svg>,
-  followers: <svg {...ic}><circle cx="9" cy="8" r="3" /><path d="M3 19c0-3 2.700-5 6-5s6 2 6 5M17 6a3 3 0 0 1 0 6M21 19c0-2-1.200-3.500-3-4.200" /></svg>,
+  trophy: <svg {...ic}><path d="M8 4h8v5a4 4 0 0 1-8 0V4zM8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M8 20h8" /></svg>,
+  admin: <svg {...ic}><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></svg>,
   favorites: <svg {...ic}><path d="M12 20s-7-4.500-7-10a4 4 0 0 1 7-2.500A4 4 0 0 1 19 10c0 5.500-7 10-7 10z" /></svg>,
   coupons: <svg {...ic}><path d="M4 8a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4V8z" /><path d="M10 9l4 6" /></svg>,
   profile: <svg {...ic}><circle cx="12" cy="8" r="3.500" /><path d="M5 20c0-3.500 3-6 7-6s7 2.500 7 6" /></svg>,
@@ -23,7 +30,7 @@ const ICONS: Record<string, ReactNode> = {
   out: <svg {...ic}><path d="M10 5H6a1 1 0 0 0-1 1v12a1 1 0 0 0 1 1h4M15 8l4 4-4 4M19 12H9" /></svg>,
 };
 
-export default function AccountMenu({ onOpen }: Props) {
+export default function AccountMenu({ onOpen, isOwner, onAdmin, onRanking }: Props) {
   const { user, profile, signOut } = useAuth();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -83,7 +90,7 @@ export default function AccountMenu({ onOpen }: Props) {
       </button>
 
       {open && (
-        <div role="menu" className="absolute right-0 top-full z-50 mt-2 w-72 overflow-hidden rounded-2xl border border-line bg-card shadow-2xl">
+        <div role="menu" className="absolute right-0 top-full z-50 mt-2 w-72 overflow-hidden rounded-card border border-line bg-card shadow-soft">
           <div className="flex items-center gap-3 border-b border-line p-4">
             <Avatar size="h-11 w-11" />
             <div className="min-w-0">
@@ -101,10 +108,11 @@ export default function AccountMenu({ onOpen }: Props) {
           <div className="p-1.5">
             <button type="button" role="menuitem" className={item} onClick={() => go('orders')}>{ICONS.orders}Minhas compras</button>
             <button type="button" role="menuitem" className={item} onClick={() => go('wallet')}>{ICONS.wallet}Carteira</button>
-            <button type="button" role="menuitem" className={item} onClick={() => go('followers')}>{ICONS.followers}Meus pedidos de seguidores</button>
             <button type="button" role="menuitem" className={item} onClick={() => go('favorites')}>{ICONS.favorites}Favoritos</button>
             <button type="button" role="menuitem" className={item} onClick={() => go('coupons')}>{ICONS.coupons}Cupons</button>
-            <button type="button" role="menuitem" className={item} onClick={() => go('profile')}>{ICONS.profile}Editar perfil</button>
+            <button type="button" role="menuitem" className={item} onClick={() => go('profile')}>{ICONS.profile}Perfil</button>
+            {onRanking && <button type="button" role="menuitem" className={item} onClick={() => { setOpen(false); onRanking(); }}>{ICONS.trophy}Ranking e recompensas</button>}
+            {isOwner && onAdmin && <button type="button" role="menuitem" className={item} onClick={() => { setOpen(false); onAdmin(); }}>{ICONS.admin}Painel da loja</button>}
             <a role="menuitem" href={DISCORD_SUPPORT} target="_blank" rel="noopener noreferrer" className={item} onClick={() => setOpen(false)}>
               {ICONS.support}Suporte no Discord
             </a>
