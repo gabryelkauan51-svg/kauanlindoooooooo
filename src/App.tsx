@@ -11,6 +11,7 @@ import CheckoutPage from './components/CheckoutPage';
 import MyAccountPage from './components/MyAccountPage';
 import LoginModal from './components/LoginModal';
 import FaqSection from './components/FaqSection';
+import Footer from './components/Footer';
 import FloatingLinks from './components/FloatingLinks';
 import Spinner from './components/Spinner';
 import type { AccountTab } from './components/AccountMenu';
@@ -184,15 +185,17 @@ export default function App() {
   const advActive = game !== 'valorant' && isAdvActive(adv);
   const anyClientFilter = invActive || valActive || advActive || search.trim() !== '';
 
-  // Ordenações e filtros precisam da lista inteira: o catálogo junta as páginas do servidor,
-  // filtra e ordena tudo ANTES de paginar (senão só a página atual ficaria ordenada).
-  const pool = order !== 'relevance' || anyClientFilter;
+  // O catálogo junta as páginas do servidor e filtra/ordena a lista inteira ANTES de paginar
+  // (senão só a página atual ficaria ordenada e a lista ficava presa a poucas contas).
   const apiOrder = order === 'price_asc' || order === 'price_desc' ? order : undefined;
+  const [batches, setBatches] = useState(1);
+  useEffect(() => setBatches(1), [game, priceIndex, order, reloadKey]);
 
-  const { items, pagination, loading, error, complete } = useCatalog(
-    { game, page, perPage: PER_PAGE, priceFrom: range.from || undefined, priceTo: range.to || undefined, order: apiOrder },
+  const { items, serverTotal, loading, loadingMore, error, hasMore } = useCatalog(
+    { game, priceFrom: range.from || undefined, priceTo: range.to || undefined, order: apiOrder },
     reloadKey,
-    pool && route !== null,
+    batches,
+    route !== null,
   );
 
   useEffect(() => setPage(1), [anyClientFilter, order, game]);
@@ -252,20 +255,15 @@ export default function App() {
     return { visible: list, unavailable: missing };
   }, [items, range, search, inventory, valorant, adv, advDefs, game, order]);
 
-  // Paginação: no modo lista completa é feita aqui, depois de filtrar e ordenar.
-  const poolMode = pool && route !== null;
-  const totalPages = poolMode ? Math.max(1, Math.ceil(visible.length / PER_PAGE)) : pagination.totalPages;
-  const pageItems = poolMode ? visible.slice((page - 1) * PER_PAGE, page * PER_PAGE) : visible;
-  const hasNext = poolMode
-    ? page < (totalPages ?? 1)
-    : pagination.hasMore ??
-      (pagination.totalPages ? page < pagination.totalPages : pagination.total ? page * PER_PAGE < pagination.total : items.length >= PER_PAGE);
+  // Paginação feita aqui, depois de filtrar e ordenar.
+  const totalPages = Math.max(1, Math.ceil(visible.length / PER_PAGE));
+  const pageItems = visible.slice((page - 1) * PER_PAGE, page * PER_PAGE);
+  const hasNext = page < totalPages;
 
   useEffect(() => {
-    if (poolMode && totalPages && page > totalPages) setPage(totalPages);
-  }, [poolMode, totalPages, page]);
+    if (page > totalPages) setPage(totalPages);
+  }, [totalPages, page]);
 
-  const serverTotal = typeof pagination.total === 'number' ? pagination.total : null;
   const scrollToId = (id: string) => setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' }), 40);
 
   const clearFilters = useCallback(() => {
@@ -418,16 +416,16 @@ export default function App() {
 
   const catalogCount = () => {
     if (loading && items.length === 0) return 'Buscando contas…';
-    if (poolMode) {
-      const n = visible.length.toLocaleString('pt-BR');
-      return complete || serverTotal === null || serverTotal <= items.length ? (
-        <><strong className="text-white">{n}</strong> {visible.length === 1 ? 'conta' : 'contas'}</>
-      ) : (
-        <><strong className="text-white">{n}</strong> contas entre as {items.length.toLocaleString('pt-BR')} primeiras de {serverTotal.toLocaleString('pt-BR')}</>
-      );
-    }
-    const total = serverTotal ?? items.length;
-    return <><strong className="text-white">{total.toLocaleString('pt-BR')}</strong> contas disponíveis</>;
+    const n = visible.length.toLocaleString('pt-BR');
+    const filtered = visible.length !== items.length;
+    return (
+      <>
+        <strong className="text-white">{n}</strong> {visible.length === 1 ? 'conta' : 'contas'}
+        {filtered && <> de {items.length.toLocaleString('pt-BR')} carregadas</>}
+        {!filtered && serverTotal !== null && serverTotal > items.length && <> de {serverTotal.toLocaleString('pt-BR')}</>}
+        {loadingMore && <span className="ml-2 inline-flex items-center gap-1.5 text-zinc-500"><Spinner className="h-3.5 w-3.5" /> carregando mais…</span>}
+      </>
+    );
   };
 
   return (
@@ -608,7 +606,7 @@ export default function App() {
                   loading={loading}
                   error={error}
                   page={page}
-                  totalPages={poolMode ? totalPages : pagination.totalPages}
+                  totalPages={totalPages}
                   hasNext={hasNext}
                   onPage={(p) => {
                     setPage(p);
@@ -619,11 +617,26 @@ export default function App() {
                   onFavorite={toggleFavorite}
                   onRetry={() => setReloadKey((k) => k + 1)}
                 />
+
+                {hasMore && !loadingMore && !error && (
+                  <div className="mt-6 text-center">
+                    <button
+                      type="button"
+                      onClick={() => setBatches((b) => b + 1)}
+                      className="rounded-lg border border-line bg-card px-5 py-2.5 text-sm font-semibold text-zinc-200 transition hover:border-zinc-500 hover:text-white"
+                    >
+                      Carregar mais contas
+                    </button>
+                    <p className="mt-2 text-xs text-zinc-500">Os filtros e a ordenação valem para todas as contas carregadas.</p>
+                  </div>
+                )}
               </section>
             </div>
           </main>
         </>
       )}
+
+      {!checkoutOpen && <Footer onGame={openGame} onAccount={goAccount} />}
 
       {banner && !checkoutOpen && (
         <div className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-card/95 backdrop-blur">
