@@ -31,11 +31,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<DbProfile | null>(null);
   const [isOwner, setIsOwner] = useState(false);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(supabaseConfigured);
   const [error, setError] = useState<string | null>(null);
 
   // Sessão: lê a salva e acompanha login/logout/renovação do token.
   useEffect(() => {
+    if (!supabase) return;
     let alive = true;
     supabase.auth
       .getSession()
@@ -77,7 +78,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [userId]);
 
   const signIn = useCallback(async (provider: OAuthProvider) => {
-    if (!supabaseConfigured) {
+    if (!supabase) {
       setError('Configure VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY para entrar.');
       return;
     }
@@ -90,7 +91,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const signOut = useCallback(async () => {
-    await supabase.auth.signOut();
+    await supabase?.auth.signOut();
     setUser(null);
     setProfile(null);
     setIsOwner(false);

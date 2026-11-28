@@ -30,8 +30,8 @@ export class ApiError extends Error {
 
 async function authToken(): Promise<string> {
   try {
-    const { data } = await supabase.auth.getSession();
-    return data.session?.access_token ?? KEY;
+    const session = await supabase?.auth.getSession();
+    return session?.data.session?.access_token ?? KEY;
   } catch {
     return KEY;
   }
