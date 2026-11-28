@@ -1,3 +1,4 @@
+import { createClient } from 'npm:@supabase/supabase-js@2';
 // =====================================================================
 // BLOCO COMUM (CORS + helpers da Legas Forn) — idêntico nas 4 funções
 // =====================================================================
@@ -10,7 +11,7 @@ const corsHeaders: Record<string, string> = {
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+    headers: { ...corsHeaders, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
   });
 }
 
@@ -59,12 +60,37 @@ class LegasError extends Error {
   }
 }
 
-/** Margem de lucro em %. Steam usa 70% (STEAM_MARGIN_PERCENT, padrão 70); os demais usam LEGAS_MARGIN_PERCENT. */
+// ---------- Margem de revenda (markup sobre o custo do fornecedor) ----------
+// Fórmula ORIGINAL preservada: preço = custo × (1 + margem/100).
+// A margem vem de public.store_settings (painel do dono). Se lá estiver vazio (NULL) ou a
+// tabela não existir, vale o secret de antes: LEGAS_MARGIN_PERCENT / STEAM_MARGIN_PERCENT.
+let MARGIN_CACHE: { general: number | null; steam: number | null; at: number } | null = null;
+
+async function loadMarginSettings(): Promise<void> {
+  if (MARGIN_CACHE && Date.now() - MARGIN_CACHE.at < 60_000) return;
+  try {
+    const url = Deno.env.get('SUPABASE_URL');
+    const key = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
+    if (!url || !key) return;
+    const db = createClient(url, key, { auth: { persistSession: false } });
+    const { data, error } = await db.from('store_settings').select('margin_percent, steam_margin_percent').eq('id', 1).maybeSingle();
+    if (error) throw error;
+    const num = (v: unknown) => (v === null || v === undefined || v === '' ? null : Number(v));
+    MARGIN_CACHE = { general: num(data?.margin_percent), steam: num(data?.steam_margin_percent), at: Date.now() };
+  } catch {
+    MARGIN_CACHE = { general: null, steam: null, at: Date.now() };
+  }
+}
+
+/** Margem em %. Prioridade: painel do dono → secret. Steam usa STEAM_MARGIN_PERCENT (padrão 70). */
 function getMarginPercent(game?: string): number {
+  const ok = (n: number | null | undefined): n is number => typeof n === 'number' && Number.isFinite(n) && n >= 0;
   if (game === 'steam') {
+    if (ok(MARGIN_CACHE?.steam)) return MARGIN_CACHE!.steam!;
     const st = Number(Deno.env.get('STEAM_MARGIN_PERCENT') ?? 70);
     return Number.isFinite(st) && st >= 0 ? st : 70;
   }
+  if (ok(MARGIN_CACHE?.general)) return MARGIN_CACHE!.general!;
   const n = Number(Deno.env.get('LEGAS_MARGIN_PERCENT'));
   return Number.isFinite(n) && n >= 0 ? n : 0;
 }
@@ -187,6 +213,7 @@ Deno.serve(async (req) => {
   if (pre) return pre;
 
   try {
+    await loadMarginSettings();
     const p = await readParams(req);
     const id = p.id?.trim();
 

@@ -7,6 +7,7 @@ interface ImportMetaEnv {
   readonly VITE_INSTAGRAM_URL?: string;
   readonly VITE_DISCORD_URL?: string;
   readonly VITE_TERMS_URL?: string;
+  readonly VITE_DISCORD_TICKET_URL?: string;
 }
 
 interface ImportMeta {

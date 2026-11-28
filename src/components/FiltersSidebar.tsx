@@ -38,14 +38,20 @@ interface Props {
   unavailable: string[];
   /** Contas carregadas (para montar opções dinâmicas dos filtros). */
   items: Account[];
+  /** No celular: fecha o painel e mostra as contas. */
+  onDone?: () => void;
+  /** Quantas contas o resultado tem agora (para o botão "Ver contas"). */
+  resultCount?: number;
 }
 
 /** Atalhos de faixa de preço do Brawl Stars (índices em PRICE_RANGES). */
 const BRAWL_SHORTCUTS = ['R$ 200–500', 'R$ 500–1 mil', 'R$ 1–2,5 mil', 'R$ 2,5–5 mil'];
 
-export default function FiltersSidebar({ game, priceIndex, onPrice, inventory, onInventory, valorant, onValorant, advDefs, adv, onAdv, onClear, unavailable, items }: Props) {
+export default function FiltersSidebar({ game, priceIndex, onPrice, inventory, onInventory, valorant, onValorant, advDefs, adv, onAdv, onClear, unavailable, items, onDone, resultCount }: Props) {
   const set = (patch: Partial<InventoryFilters>) => onInventory({ ...inventory, ...patch });
   const brawl = game === 'brawl-stars';
+  // Jogos com campo próprio de preço mínimo/máximo (ex.: Roblox) não repetem as faixas.
+  const ownPrice = advDefs.some((d) => d.id === 'price');
 
   const pricePill = (i: number, toggle: boolean) => {
     const r = PRICE_RANGES[i];
@@ -57,7 +63,7 @@ export default function FiltersSidebar({ game, priceIndex, onPrice, inventory, o
         onClick={() => onPrice(toggle && active ? 0 : i)}
         aria-pressed={active}
         className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition ${
-          active ? 'border-zinc-400 bg-white/[0.07] text-white' : 'border-line bg-bg text-zinc-300 hover:border-zinc-500 hover:text-white'
+          active ? 'border-brand/50 bg-brand/15 text-white' : 'border-line bg-field text-zinc-300 hover:border-zinc-500 hover:text-white'
         }`}
       >
         {r.label}
@@ -66,16 +72,16 @@ export default function FiltersSidebar({ game, priceIndex, onPrice, inventory, o
   };
 
   return (
-    <aside className="w-full shrink-0 space-y-3 lg:sticky lg:top-20 lg:max-h-[calc(100vh-6rem)] lg:w-72 lg:self-start lg:overflow-y-auto lg:pr-1" aria-label="Filtros">
-      <div className="flex items-center justify-between px-1">
-        <h2 className="font-display text-base font-bold uppercase tracking-wide">Filtros</h2>
+    <div className="space-y-3">
+      <div className={`items-center justify-between px-1 ${onDone ? 'hidden' : 'flex'}`}>
+        <h2 className="text-sm font-bold uppercase tracking-wider text-zinc-300">Filtros</h2>
         <button type="button" onClick={onClear} className="text-xs font-semibold text-zinc-400 transition hover:text-white">
           Limpar tudo
         </button>
       </div>
 
       {brawl && (
-        <section className="rounded-2xl border border-line bg-card px-4 py-3.5" aria-label="Faixa de preço">
+        <section className="rounded-card border border-line bg-card px-4 py-3.5" aria-label="Faixa de preço">
           <p className="mb-2.5 text-sm font-bold">Faixa de preço</p>
           <div className="flex flex-wrap gap-2" role="group" aria-label="Atalhos de faixa de preço">
             {BRAWL_SHORTCUTS.map((label) => PRICE_RANGES.findIndex((r) => r.label === label)).filter((i) => i >= 0).map((i) => pricePill(i, true))}
@@ -133,7 +139,7 @@ export default function FiltersSidebar({ game, priceIndex, onPrice, inventory, o
 
       {game !== 'valorant' && <AdvancedFilters game={game} defs={advDefs} values={adv} onChange={onAdv} items={items} />}
 
-      {!brawl && (
+      {!brawl && !ownPrice && (
         <Section title="Preço" icon="💲">
           <div className="flex flex-wrap gap-2" role="group" aria-label="Faixa de preço">
             {PRICE_RANGES.map((_, i) => pricePill(i, false))}
@@ -145,6 +151,16 @@ export default function FiltersSidebar({ game, priceIndex, onPrice, inventory, o
           Esta lista não traz o dado de {unavailable.join(', ')} das contas, então esse filtro não foi aplicado.
         </p>
       )}
-    </aside>
+      <div className="sticky bottom-0 flex gap-2 bg-bg/95 pb-1 pt-2 backdrop-blur lg:static lg:bg-transparent lg:p-0">
+        <button type="button" onClick={onClear} className="flex-1 rounded-xl border border-line px-3 py-2.5 text-sm font-semibold text-zinc-300 transition hover:border-zinc-500 hover:text-white">
+          Limpar filtros
+        </button>
+        {onDone && (
+          <button type="button" onClick={onDone} className="flex-[1.4] rounded-xl bg-brand px-3 py-2.5 text-sm font-semibold text-white transition hover:bg-brand-dark">
+            Ver contas{typeof resultCount === 'number' ? ` (${resultCount.toLocaleString('pt-BR')})` : ''} →
+          </button>
+        )}
+      </div>
+    </div>
   );
 }

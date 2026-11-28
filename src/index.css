@@ -8,7 +8,7 @@
 
 body {
   margin: 0;
-  background: #0b0d10;
+  background: #0e0f12;
   color: #f4f4f5;
   font-family: 'Plus Jakarta Sans', system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
@@ -22,7 +22,7 @@ body {
 /* Barra de rolagem discreta */
 * {
   scrollbar-width: thin;
-  scrollbar-color: #1f1f2e transparent;
+  scrollbar-color: #2c3036 transparent;
 }
 
 :focus-visible {
@@ -39,8 +39,7 @@ body {
 
 h1,
 h2 {
-  font-family: 'Chakra Petch', 'Plus Jakarta Sans', system-ui, sans-serif;
-  letter-spacing: 0.01em;
+  letter-spacing: -0.01em;
 }
 
 html {

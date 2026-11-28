@@ -16,9 +16,11 @@ interface Props {
   isFavorite: (a: Account) => boolean;
   onFavorite: (a: Account) => void;
   onRetry: () => void;
+  /** Mostra o botão "Limpar filtros" quando a lista fica vazia. */
+  onClear?: () => void;
 }
 
-export default function AccountGrid({ items, game, loading, error, page, totalPages, hasNext, onPage, onOpen, isFavorite, onFavorite, onRetry }: Props) {
+export default function AccountGrid({ items, game, loading, error, page, totalPages, hasNext, onPage, onOpen, isFavorite, onFavorite, onRetry, onClear }: Props) {
   if (error) {
     return (
       <div role="alert" className="rounded-2xl border border-red-500/30 bg-red-500/10 p-6 text-sm text-red-200">
@@ -40,8 +42,14 @@ export default function AccountGrid({ items, game, loading, error, page, totalPa
 
   if (!loading && items.length === 0) {
     return (
-      <div className="rounded-2xl border border-line bg-card p-10 text-center text-sm text-zinc-400">
-        Nenhuma conta encontrada com esses filtros. Ajuste o preço ou os filtros, ou volte para as categorias.
+      <div className="rounded-card border border-line bg-card p-10 text-center text-sm text-muted">
+        <p className="text-base font-semibold text-white">Nenhuma conta encontrada</p>
+        <p className="mt-1">Nenhuma conta carregada bate com a busca e os filtros escolhidos.</p>
+        {onClear && (
+          <button type="button" onClick={onClear} className="mt-4 rounded-xl border border-line px-4 py-2 text-sm font-semibold text-zinc-200 transition hover:border-zinc-500 hover:text-white">
+            Limpar filtros
+          </button>
+        )}
       </div>
     );
   }

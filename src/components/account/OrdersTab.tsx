@@ -6,6 +6,7 @@ import { checkoutPrice, copyText, formatBRL, qrImageSrc } from '../../lib/format
 import { gameInfo } from '../../lib/games';
 import { normalizeDelivery, deliveryAsText } from '../../lib/delivery';
 import { displayStatus, formatCountdown, pixDeadline, type DisplayStatus } from '../../lib/orders';
+import { DISCORD_URL, PIX_WINDOW_MINUTES } from '../../lib/config';
 import type { DbOrder } from '../../types';
 
 interface Props {
@@ -15,6 +16,8 @@ interface Props {
   onOpenPix: (o: DbOrder) => void;
   /** Abre a conta do pedido expirado para comprar de novo. */
   onBuyAgain: (o: DbOrder) => void;
+  /** Abre a página do pedido. */
+  onOpenOrder: (o: DbOrder) => void;
 }
 
 const fmtDate = (iso: string) => {
@@ -38,7 +41,7 @@ function useNow(active: boolean) {
 const BADGE: Record<DisplayStatus, { cls: string; text: string }> = {
   pending: { cls: 'border-amber-400/30 bg-amber-400/10 text-amber-300', text: 'Aguardando Pagamento' },
   expired: { cls: 'border-zinc-600 bg-zinc-700/30 text-zinc-400', text: 'Pix expirado' },
-  delivered: { cls: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300', text: '✓ Entregue' },
+  delivered: { cls: 'border-mint/30 bg-mint/10 text-mint', text: '✓ Entregue' },
   paid: { cls: 'border-zinc-600 bg-zinc-800/60 text-zinc-200', text: 'Pago · entregando' },
 };
 
@@ -67,7 +70,7 @@ function Field({ label, value, hidden }: { label: string; value: string; hidden:
             setTimeout(() => setDone(false), 1500);
           }
         }}
-        className={`shrink-0 rounded-lg border border-line px-3 py-1.5 text-xs font-semibold transition hover:border-zinc-500 ${done ? 'text-emerald-300' : 'text-zinc-200'}`}
+        className={`shrink-0 rounded-lg border border-line px-3 py-1.5 text-xs font-semibold transition hover:border-zinc-500 ${done ? 'text-mint' : 'text-zinc-200'}`}
       >
         {done ? 'Copiado' : 'Copiar'}
       </button>
@@ -76,9 +79,10 @@ function Field({ label, value, hidden }: { label: string; value: string; hidden:
 }
 
 /** Dados entregues (login, senha, e-mail e extras). */
-function DeliveredData({ order }: { order: DbOrder }) {
+export function DeliveredData({ order }: { order: DbOrder }) {
   const d = normalizeDelivery(order.delivery);
-  const [hidden, setHidden] = useState(false);
+  // Dados ficam ocultos por padrão; o cliente escolhe mostrar.
+  const [hidden, setHidden] = useState(true);
   const [mail, setMail] = useState(false);
   const extra = d.extra.map(([k, v]) => `${k}: ${v}`).join('\n');
 
@@ -127,7 +131,7 @@ function DeliveredData({ order }: { order: DbOrder }) {
 /** Painel completo do pedido (todos os campos entregues). */
 function OrderPanel({ order, onClose }: { order: DbOrder; onClose: () => void }) {
   const d = normalizeDelivery(order.delivery);
-  const [hidden, setHidden] = useState(false);
+  const [hidden, setHidden] = useState(true);
   const info = gameInfo(order.game);
   return (
     <Modal onClose={onClose} wide label="Detalhes do pedido">
@@ -158,7 +162,7 @@ function OrderPanel({ order, onClose }: { order: DbOrder; onClose: () => void })
 
 /* ------------------------------ Card de pedido ------------------------------ */
 
-function OrderCard({ order, status, now, onOpenPix, onBuyAgain }: { order: DbOrder; status: DisplayStatus; now: number; onOpenPix: () => void; onBuyAgain: () => void }) {
+function OrderCard({ order, status, now, onOpenPix, onBuyAgain, onOpenOrder }: { order: DbOrder; status: DisplayStatus; now: number; onOpenPix: () => void; onBuyAgain: () => void; onOpenOrder: () => void }) {
   const info = gameInfo(order.game);
   const [showData, setShowData] = useState(false);
   const [panel, setPanel] = useState(false);
@@ -202,14 +206,17 @@ function OrderCard({ order, status, now, onOpenPix, onBuyAgain }: { order: DbOrd
       {status === 'pending' && (
         <div className="mt-4 space-y-3 rounded-xl border border-emerald-900/60 bg-[#0C1A15] p-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="text-sm font-semibold text-emerald-100">Pague com Pix para receber a conta</p>
+            <p className="text-sm font-semibold text-mint">Pague com Pix para receber a conta</p>
             {remaining !== null && (
-              <span className="rounded-md border border-emerald-800/60 bg-black/20 px-2 py-0.5 font-mono text-sm font-semibold text-emerald-200" aria-label="Tempo restante para pagar">
+              <span className="rounded-md border border-emerald-800/60 bg-black/20 px-2 py-0.5 font-mono text-sm font-semibold text-mint" aria-label="Tempo restante para pagar">
                 {formatCountdown(remaining)}
               </span>
             )}
           </div>
           <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={onOpenPix} className="rounded-lg bg-pix px-4 py-2 text-sm font-semibold text-white transition hover:bg-pix-dark">
+              Pagar agora
+            </button>
             <button
               type="button"
               disabled={!pixCode}
@@ -225,7 +232,7 @@ function OrderCard({ order, status, now, onOpenPix, onBuyAgain }: { order: DbOrd
               disabled={!pixCode && !qrSrc}
               onClick={() => setShowQr(!showQr)}
               aria-expanded={showQr}
-              className="rounded-lg border border-emerald-800/70 px-4 py-2 text-sm font-semibold text-emerald-100 transition hover:border-emerald-600 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-lg border border-emerald-800/70 px-4 py-2 text-sm font-semibold text-mint transition hover:border-emerald-600 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {showQr ? 'Esconder QR' : 'Mostrar QR'}
             </button>
@@ -235,7 +242,7 @@ function OrderCard({ order, status, now, onOpenPix, onBuyAgain }: { order: DbOrd
               {qrSrc ? <img src={qrSrc} alt="QR Code do Pix" className="h-44 w-44" /> : pixCode ? <QRCodeSVG value={pixCode} size={176} /> : null}
             </div>
           )}
-          <p className="text-xs text-emerald-200/60">A confirmação é automática. Assim que o Pix for aprovado, o pedido muda para Entregue.</p>
+          <p className="text-xs text-mint/60">A confirmação é automática. Assim que o Pix for aprovado, o pedido muda para Entregue.</p>
         </div>
       )}
 
@@ -245,7 +252,8 @@ function OrderCard({ order, status, now, onOpenPix, onBuyAgain }: { order: DbOrd
           <span className="mt-0.5 text-zinc-500"><ClockOff /></span>
           <div className="min-w-0">
             <p className="text-sm font-semibold text-zinc-200">Pix expirado</p>
-            <p className="mt-0.5 text-sm text-zinc-400">O prazo de 30 minutos para pagar terminou e o Pix não foi pago.</p>
+            <p className="mt-0.5 text-sm text-zinc-400">O prazo de {PIX_WINDOW_MINUTES} minutos para pagar terminou e o Pix não foi pago.</p>
+            {order.status === 'pending' && <p className="mt-1 text-xs text-muted">Se você pagou depois do prazo, aguarde: continuamos conferindo e liberamos o pedido quando o pagamento for confirmado.</p>}
             {order.account_id && (
               <button type="button" onClick={onBuyAgain} className="mt-2 text-sm font-semibold text-brand-light underline-offset-2 transition hover:text-white hover:underline">
                 Comprar de novo
@@ -258,8 +266,11 @@ function OrderCard({ order, status, now, onOpenPix, onBuyAgain }: { order: DbOrd
       {/* Pago, aguardando a entrega */}
       {status === 'paid' && (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-line bg-bg p-4">
-          <p className="text-sm text-zinc-300">Pagamento confirmado. Estamos entregando a sua conta.</p>
-          {order.checkout && (
+          <p className="text-sm text-zinc-300">
+            {order.payment_method === 'wallet' ? 'Pago com saldo. Estamos finalizando a entrega com o fornecedor.' : 'Pagamento confirmado. Estamos entregando a sua conta.'}
+            {' '}Dúvidas? <a href={DISCORD_URL} target="_blank" rel="noopener noreferrer" className="font-semibold text-brand-light hover:underline">Suporte no Discord</a>.
+          </p>
+          {order.checkout?.copyPaste && order.payment_method !== 'wallet' && (
             <button type="button" onClick={onOpenPix} className="rounded-lg border border-line px-4 py-2 text-sm font-semibold text-zinc-200 transition hover:border-zinc-500">
               Acompanhar entrega
             </button>
@@ -291,7 +302,7 @@ function OrderCard({ order, status, now, onOpenPix, onBuyAgain }: { order: DbOrd
                 {copied === 'all' ? 'Copiado' : 'Copiar tudo'}
               </button>
             </div>
-            <button type="button" onClick={() => setPanel(true)} className="text-sm font-semibold text-zinc-300 transition hover:text-white">
+            <button type="button" onClick={onOpenOrder} className="text-sm font-semibold text-brand-light transition hover:text-white">
               Abrir pedido -&gt;
             </button>
           </div>
@@ -305,7 +316,7 @@ function OrderCard({ order, status, now, onOpenPix, onBuyAgain }: { order: DbOrd
 
 /* ------------------------------ Lista ------------------------------ */
 
-export default function OrdersTab({ orders, loading, onOpenPix, onBuyAgain }: Props) {
+export default function OrdersTab({ orders, loading, onOpenPix, onBuyAgain, onOpenOrder }: Props) {
   const hasPending = orders.some((o) => o.status === 'pending');
   const now = useNow(hasPending);
 
@@ -317,7 +328,7 @@ export default function OrdersTab({ orders, loading, onOpenPix, onBuyAgain }: Pr
   return (
     <ul className="space-y-3">
       {orders.map((o) => (
-        <OrderCard key={o.id} order={o} status={displayStatus(o, now)} now={now} onOpenPix={() => onOpenPix(o)} onBuyAgain={() => onBuyAgain(o)} />
+        <OrderCard key={o.id} order={o} status={displayStatus(o, now)} now={now} onOpenPix={() => onOpenPix(o)} onBuyAgain={() => onBuyAgain(o)} onOpenOrder={() => onOpenOrder(o)} />
       ))}
     </ul>
   );

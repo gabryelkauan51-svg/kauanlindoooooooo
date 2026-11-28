@@ -4,13 +4,13 @@ import FavoriteButton from './FavoriteButton';
 import InventoryGrid from './InventoryGrid';
 import GameCover from './GameCover';
 import SafeImage from './SafeImage';
-import { RobloxCheckLinks, RobloxInvestments } from './RobloxInsights';
+import RobloxTabs from './RobloxTabs';
 import { RegionFlag } from './ValorantFilterBlocks';
 import { fetchAccountDetails } from '../lib/api';
 import { downloadAccountImage, getAccountStats, looksUnavailable, summaryStats, type Stat, type StatKind } from '../lib/account';
 import { formatBRL, getAccountMeta, pickPrice } from '../lib/format';
 import { gameInfo } from '../lib/games';
-import { TIERS, discountOf, emailOf, flat, lastActivityOf, phoneOf, regionOf, relativeTimePt, twoFactorOf } from '../lib/valorant';
+import { TIERS, discountOf, emailOf, findValue, flat, lastActivityOf, phoneOf, regionOf, relativeTimePt, toBool, twoFactorOf } from '../lib/valorant';
 import { robloxAvatar } from '../lib/roblox';
 import type { Account, GameSlug, Skin } from '../types';
 
@@ -21,9 +21,10 @@ interface Props {
   onBuy: (a: Account) => void;
   favorite: boolean;
   onFavorite: (a: Account) => void;
+  /** Esta conta já foi comprada pelo cliente: troca "Comprar" por "Ver minha compra". */
+  purchased?: { onOpen: () => void } | null;
 }
 
-const TERMS_URL = import.meta.env.VITE_TERMS_URL;
 
 /* ------------------------------ Ícones ------------------------------ */
 
@@ -64,7 +65,7 @@ function InfoRow({ icon, label, children }: { icon: ReactNode; label: string; ch
   );
 }
 
-const Ok = ({ children }: { children: ReactNode }) => <span className="text-emerald-400">✓ {children}</span>;
+const Ok = ({ children }: { children: ReactNode }) => <span className="text-mint">✓ {children}</span>;
 const Warn = ({ children }: { children: ReactNode }) => <span className="text-amber-300">⚠ {children}</span>;
 const Muted = ({ children }: { children: ReactNode }) => <span className="font-medium text-zinc-500">{children}</span>;
 
@@ -94,13 +95,12 @@ const GRID_LABEL: Partial<Record<GameSlug, Partial<Record<StatKind, string>>>> =
 
 /* ------------------------------ Página ------------------------------ */
 
-export default function AccountPage({ account, game, onBack, onBuy, favorite, onFavorite }: Props) {
+export default function AccountPage({ account, game, onBack, onBuy, favorite, onFavorite, purchased }: Props) {
   const [detail, setDetail] = useState<Account>(account);
   const [skins, setSkins] = useState<Skin[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
-  const [accepted, setAccepted] = useState(false);
   const [checking, setChecking] = useState(false);
   const [availability, setAvailability] = useState<string | null>(null);
 
@@ -159,7 +159,7 @@ export default function AccountPage({ account, game, onBack, onBuy, favorite, on
   const activity = lastActivityOf(detail);
 
   // O preço final é confirmado pelo servidor ao gerar o Pix; a falta dele aqui não bloqueia a compra.
-  const canBuy = !sold && accepted && !loading;
+  const canBuy = !sold && !loading;
 
   // Roblox: passes/produtos com jogo já aparecem em "Onde a conta investiu"; o inventário mostra o resto.
   const inventorySkins =
@@ -195,6 +195,28 @@ export default function AccountPage({ account, game, onBack, onBuy, favorite, on
 
   const avatar = game === 'roblox' ? robloxAvatar(detail) ?? meta.image : null;
 
+  // Fortnite: só linhas que o fornecedor realmente mandou.
+  const fortniteRows: [string, string, 'ok' | 'warn' | null][] = [];
+  if (game === 'fortnite') {
+    const yn = (re: RegExp, label: string, yes: string, no: string, yesTone: 'ok' | 'warn' = 'ok') => {
+      const b = toBool(findValue(detail, re));
+      if (b !== null) fortniteRows.push([label, b ? yes : no, b ? yesTone : null]);
+    };
+    const txt = (re: RegExp, label: string) => {
+      const v = findValue(detail, re);
+      if ((typeof v === 'string' && v.trim()) || typeof v === 'number') fortniteRows.push([label, String(v), null]);
+    };
+    txt(/^(platform|plataforma|platforms)$/, 'Plataforma');
+    txt(/^(level|lvl|accountlevel|battlepasslevel)$/, 'Level');
+    txt(/(vbucks|v_bucks)/, 'V-Bucks');
+    yn(/(canchangeemail|emailchange|changeemail|trocaemail)/, 'Troca de e-mail', 'Disponível', 'Indisponível');
+    const when = findValue(detail, /(emailchangedate|changeemailat|emailchangeavailable)/);
+    if (typeof when === 'string' && when.trim()) fortniteRows.push(['Troca disponível em', Number.isFinite(Date.parse(when)) ? new Date(when).toLocaleDateString('pt-BR') : when, null]);
+    yn(/xbox/, 'Xbox vinculado', 'Sim', 'Não', 'warn');
+    yn(/(psn|playstation)/, 'PSN vinculada', 'Sim', 'Não', 'warn');
+    yn(/(nintendo|switch)/, 'Nintendo vinculada', 'Sim', 'Não', 'warn');
+  }
+
   return (
     <div className="mx-auto max-w-6xl px-4 pb-24 pt-6">
       {/* Voltar + título */}
@@ -213,7 +235,7 @@ export default function AccountPage({ account, game, onBack, onBuy, favorite, on
           </span>
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold text-emerald-300">
+              <span className="rounded-md border border-mint/25 bg-mint/10 px-2 py-0.5 text-[11px] font-semibold text-mint">
                 {sold ? 'Vendida' : 'Full Acesso'}
               </span>
               {regionLabel && region.key && (
@@ -236,7 +258,7 @@ export default function AccountPage({ account, game, onBack, onBuy, favorite, on
             </p>
           )}
 
-          {avatar && (
+          {avatar && game !== 'roblox' && (
             <div className="flex h-64 items-center justify-center overflow-hidden rounded-2xl border border-line bg-[#0E1014]">
               <SafeImage src={avatar} className="h-[90%] w-auto max-w-full object-contain" loading="eager" />
             </div>
@@ -294,8 +316,21 @@ export default function AccountPage({ account, game, onBack, onBuy, favorite, on
             )}
           </section>
 
-          {game === 'roblox' && <RobloxCheckLinks account={detail} />}
-          {game === 'roblox' && !loading && <RobloxInvestments account={detail} skins={skins} />}
+          {game === 'roblox' && <RobloxTabs account={detail} skins={skins} loading={loading} />}
+
+          {game === 'fortnite' && fortniteRows.length > 0 && (
+            <section aria-labelledby="fn-title" className="rounded-card border border-brand/15 bg-brand/[0.03] p-5">
+              <h2 id="fn-title" className="text-base font-bold">Detalhes da conta Fortnite</h2>
+              <dl className="mt-3 grid gap-2 sm:grid-cols-2">
+                {fortniteRows.map(([label, value, tone]) => (
+                  <div key={label} className="flex items-center justify-between gap-3 rounded-lg border border-line bg-bg px-3 py-2.5 text-sm">
+                    <dt className="text-muted">{label}</dt>
+                    <dd className={`font-semibold ${tone === 'ok' ? 'text-mint' : tone === 'warn' ? 'text-amber-300' : 'text-zinc-100'}`}>{value}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
+          )}
 
           {/* Atividade */}
           <section aria-labelledby="atv-title" className="rounded-2xl border border-line bg-card p-5">
@@ -315,7 +350,7 @@ export default function AccountPage({ account, game, onBack, onBuy, favorite, on
           </section>
 
           {/* Inventário */}
-          <section aria-labelledby="inv-title" className="rounded-2xl border border-line bg-card p-4 sm:p-5">
+          {game !== 'roblox' && <section aria-labelledby="inv-title" className="rounded-2xl border border-line bg-card p-4 sm:p-5">
             <h2 id="inv-title" className="mb-4 text-base font-bold">
               Inventário da conta {!loading && inventorySkins.length > 0 && <span className="text-zinc-500">{inventorySkins.length.toLocaleString('pt-BR')}</span>}
             </h2>
@@ -329,7 +364,7 @@ export default function AccountPage({ account, game, onBack, onBuy, favorite, on
                 <InventoryGrid skins={inventorySkins} game={game} />
               </>
             )}
-          </section>
+          </section>}
         </div>
 
         {/* Compra */}
@@ -338,34 +373,29 @@ export default function AccountPage({ account, game, onBack, onBuy, favorite, on
             <div>
               <div className="flex items-center gap-2">
                 <p className="text-xs text-zinc-500">Preço final</p>
-                {discount && <span className="rounded-md border border-emerald-500/25 bg-emerald-500/10 px-1.5 py-0.5 text-[11px] font-semibold text-emerald-300">−{discount}%</span>}
+                {discount && <span className="rounded-md border border-mint/25 bg-mint/10 px-1.5 py-0.5 text-[11px] font-semibold text-mint">−{discount}%</span>}
               </div>
               <p className="text-3xl font-bold text-white">{price !== null ? formatBRL(price) : loading ? '…' : 'Calculado no Pix'}</p>
               <p className="mt-1 text-xs text-zinc-500">Pix ou saldo da carteira, sem taxas extras.</p>
             </div>
 
-            <label className="flex cursor-pointer items-start gap-3 text-xs leading-relaxed text-zinc-400">
-              <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0 accent-[#7C5CE6]" />
-              <span>
-                Li e concordo com os{' '}
-                {TERMS_URL ? (
-                  <a href={TERMS_URL} target="_blank" rel="noopener noreferrer" className="font-semibold text-brand-light underline underline-offset-2">Termos de Compra</a>
-                ) : (
-                  <strong className="font-semibold text-zinc-200">Termos de Compra</strong>
-                )}{' '}
-                e estou ciente de que devo gravar a tela até o primeiro login na conta.
-              </span>
-            </label>
-
-            <button
-              type="button"
-              disabled={!canBuy}
-              onClick={() => onBuy({ ...detail, item_id: accountId, price })}
-              className="w-full rounded-xl bg-emerald-500 px-6 py-3.5 text-base font-semibold text-emerald-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:bg-zinc-800 disabled:text-zinc-500"
-            >
-              {sold ? 'Conta vendida' : loading ? 'Carregando…' : 'Comprar'}
-            </button>
-            {!sold && !accepted && !loading && <p className="-mt-2 text-center text-[11px] text-zinc-600">Marque o aceite acima para liberar a compra.</p>}
+            {purchased ? (
+              <button type="button" onClick={purchased.onOpen} className="w-full rounded-xl bg-brand px-6 py-3.5 text-base font-semibold text-white transition hover:bg-brand-dark">
+                Já comprado · Ver minha compra
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={!canBuy}
+                onClick={() => onBuy({ ...detail, item_id: accountId, price })}
+                className="w-full rounded-xl bg-brand px-6 py-3.5 text-base font-semibold text-white transition hover:bg-brand-dark disabled:cursor-not-allowed disabled:bg-field disabled:text-zinc-500"
+              >
+                {sold ? 'Conta vendida' : loading ? 'Carregando…' : 'Comprar'}
+              </button>
+            )}
+            <p className="-mt-1 text-center text-[11px] text-muted">
+              Antes de pagar você confirma os <a href="#/termos" target="_blank" rel="noopener" className="font-semibold text-brand-light hover:underline">Termos de Compra</a>. Grave a tela até o primeiro login.
+            </p>
 
             <div className="space-y-2">
               <button type="button" onClick={verify} disabled={checking} className="w-full rounded-xl border border-line px-4 py-2.5 text-sm font-semibold text-zinc-200 transition hover:border-zinc-500 hover:text-white disabled:opacity-60">

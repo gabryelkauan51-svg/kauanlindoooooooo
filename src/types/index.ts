@@ -62,6 +62,10 @@ export interface CheckoutResponse {
   qrCodeImage: string | null;
   copyPaste: string | null;
   expiresAt: string | null;
+  /** Hora do servidor no momento da criação (base do cronômetro). */
+  serverTime?: string | null;
+  /** O servidor devolveu o Pix que já estava pendente para essa conta. */
+  reused?: boolean;
 }
 
 export type Credentials = string | Record<string, unknown> | null;
@@ -103,6 +107,20 @@ export interface DbOrder {
   delivery: unknown;
   delivered_at: string | null;
   created_at: string;
+  /* Colunas da migração 003 (podem não existir antes de rodá-la). */
+  payment_method?: string | null;
+  listing_snapshot?: Record<string, unknown> | null;
+  paid_at?: string | null;
+  wallet_used?: number | null;
+  supplier_status?: string | null;
+}
+
+export interface OrderEvent {
+  id: string;
+  order_id: string;
+  kind: string;
+  message: string | null;
+  created_at: string;
 }
 
 export interface FavoriteSnapshot {
@@ -118,6 +136,7 @@ export interface DbFavorite {
   item_id: string;
   snapshot: FavoriteSnapshot | null;
   created_at: string;
+  order_id?: string | null;
 }
 
 export interface DbCoupon {

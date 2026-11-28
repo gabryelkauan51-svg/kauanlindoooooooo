@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import Modal from './Modal';
 import SafeImage, { ImagePlaceholder } from './SafeImage';
 import { toInventoryItem, type InventoryItem } from '../lib/account';
 import { categoryTabs, classPills, classify, matchesQuery, type ItemClass } from '../lib/inventory';
@@ -13,15 +14,35 @@ interface Props {
 const PAGE = 72;
 const ALL = '__all__';
 
+/** Ampliação da imagem do item (Esc ou clique fora fecham). */
+function Zoom({ item, cls, onClose }: { item: InventoryItem; cls: ItemClass; onClose: () => void }) {
+  return (
+    <Modal onClose={onClose} label={`Imagem ampliada: ${item.name}`}>
+      <div className="p-5">
+        <div className="flex aspect-square items-center justify-center rounded-xl border p-6" style={{ background: `${cls.color}14`, borderColor: `${cls.color}4d` }}>
+          <SafeImage src={item.image} className="max-h-full max-w-full object-contain" loading="eager" fallback={<ImagePlaceholder className="bg-transparent" />} />
+        </div>
+        <p className="mt-3 text-center text-base font-semibold text-white">{item.name}</p>
+        <p className="text-center text-xs font-semibold" style={{ color: cls.color }}>{[cls.label, item.series, item.category].filter(Boolean).join(' · ')}</p>
+      </div>
+    </Modal>
+  );
+}
+
 function ItemCard({ item, cls }: { item: InventoryItem; cls: ItemClass }) {
+  const [zoom, setZoom] = useState(false);
   return (
     <li className="flex flex-col items-center gap-1.5">
-      <div
-        className="flex aspect-square w-full items-center justify-center overflow-hidden rounded-xl border p-2.5"
+      <button
+        type="button"
+        onClick={() => item.image && setZoom(true)}
+        aria-label={item.image ? `Ampliar ${item.name}` : item.name}
+        className="flex aspect-square w-full items-center justify-center overflow-hidden rounded-xl border p-2.5 transition hover:brightness-125"
         style={{ background: `${cls.color}14`, borderColor: `${cls.color}4d` }}
       >
         <SafeImage src={item.image} className="max-h-full max-w-full object-contain" fallback={<ImagePlaceholder className="bg-transparent" />} />
-      </div>
+      </button>
+      {zoom && <Zoom item={item} cls={cls} onClose={() => setZoom(false)} />}
       <p className="line-clamp-2 w-full text-center text-[11px] leading-tight text-zinc-400" title={item.name}>
         {item.name}
       </p>
@@ -67,7 +88,7 @@ export default function InventoryGrid({ skins, game }: Props) {
   }
 
   // Fortnite: fundo roxo bem fraco para diferenciar sem pesar.
-  const shell = game === 'fortnite' ? 'rounded-2xl border border-[#7C5CE6]/10 bg-[#7C5CE6]/[0.03] p-3 sm:p-4' : '';
+  const shell = game === 'fortnite' ? 'rounded-2xl border border-[#8965E8]/10 bg-[#8965E8]/[0.03] p-3 sm:p-4' : '';
   let budget = limit;
 
   return (

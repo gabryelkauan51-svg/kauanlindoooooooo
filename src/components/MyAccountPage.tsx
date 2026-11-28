@@ -20,6 +20,7 @@ interface Props {
   onRefresh: () => void;
   onOpenPix: (o: DbOrder) => void;
   onBuyAgain: (o: DbOrder) => void;
+  onOpenOrder: (o: DbOrder) => void;
   onOpenFavorite: (f: DbFavorite) => void;
   onRemoveFavorite: (f: DbFavorite) => void;
 }
@@ -95,20 +96,14 @@ export default function MyAccountPage(p: Props) {
                 Pedidos
                 <span className="rounded-full border border-line bg-card px-2 py-0.5 text-xs font-semibold text-zinc-400">{p.orders.length}</span>
               </h2>
-              <OrdersTab orders={p.orders} loading={p.loading} onOpenPix={p.onOpenPix} onBuyAgain={p.onBuyAgain} />
+              <OrdersTab orders={p.orders} loading={p.loading} onOpenPix={p.onOpenPix} onBuyAgain={p.onBuyAgain} onOpenOrder={p.onOpenOrder} />
             </section>
           </div>
         )}
         {p.tab === 'wallet' && <WalletTab profile={profile} orders={p.orders} refreshKey={p.refreshKey} />}
-        {p.tab === 'favorites' && <FavoritesTab favorites={p.favorites} loading={p.loading} onOpen={p.onOpenFavorite} onRemove={p.onRemoveFavorite} />}
+        {p.tab === 'favorites' && <FavoritesTab favorites={p.favorites} orders={p.orders} loading={p.loading} onOpen={p.onOpenFavorite} onRemove={p.onRemoveFavorite} onOpenOrder={p.onOpenOrder} />}
         {p.tab === 'coupons' && <CouponsTab />}
         {p.tab === 'profile' && <ProfileTab />}
-        {p.tab === 'followers' && (
-          <div className="rounded-2xl border border-line bg-card p-10 text-center">
-            <h2 className="text-base font-bold">Pedidos de seguidores</h2>
-            <p className="mt-2 text-sm text-zinc-400">Você ainda não tem pedidos de seguidores.</p>
-          </div>
-        )}
       </div>
     </div>
   );

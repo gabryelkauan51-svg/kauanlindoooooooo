@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import Spinner from './Spinner';
 import DeliveryScreen from './DeliveryScreen';
 import GameCover from './GameCover';
 import { useAuth } from '../auth/AuthContext';
 import { ApiError, createCheckout, walletCheckout } from '../lib/api';
-import { validateCoupon } from '../lib/db';
+import { checkCoupon, couponReason, type CouponCheck } from '../lib/db';
+import { PIX_WINDOW_MINUTES, TERMS_VERSION } from '../lib/config';
+import { maskWhatsapp, pixDeadline, whatsappOk } from '../lib/checkout';
 import { checkoutPrice, copyText, formatBRL, getAccountMeta, pickPrice, qrImageSrc } from '../lib/format';
 import { gameInfo } from '../lib/games';
 import { useOrderPolling } from '../hooks/useOrderPolling';
@@ -46,6 +48,17 @@ const writeLocal = (k: string, v: string) => {
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
+function useCountdown(d: { deadline: number; offset: number } | null) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!d) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [d]);
+  if (!d) return null;
+  return Math.max(0, Math.floor((d.deadline - (now + d.offset)) / 1000));
+}
+
 /** ID do anúncio que o fornecedor reconhece (o mesmo usado para abrir os detalhes). */
 export function itemIdOf(account: Account | undefined): string | null {
   if (!account) return null;
@@ -60,6 +73,8 @@ function pixErrorMessage(e: unknown): string {
   const err = e as ApiError;
   const msg = err?.message ?? '';
   if (err?.status === 401 || err?.code === 'AUTH_REQUIRED') return 'Sua sessão expirou. Entre de novo para gerar o Pix.';
+  if (err?.code === 'TERMS_REQUIRED') return 'Aceite os Termos de Compra para continuar.';
+  if (err?.code === 'ACCOUNT_UNAVAILABLE') return 'Esta conta acabou de ser vendida ou saiu do fornecedor. Volte ao catálogo e escolha outra.';
   if (err?.status === 404 || /n[ãa]o encontrad|not found/i.test(msg)) return 'Esta conta não está mais disponível (pode ter sido vendida). Volte ao catálogo e escolha outra.';
   if (err?.status === 0) return msg;
   return msg || 'Não foi possível gerar o Pix agora. Tente de novo.';
@@ -70,6 +85,12 @@ function walletErrorMessage(e: unknown): string {
   const text = `${err?.code ?? ''} ${err?.message ?? ''}`;
   if (err?.status === 404 && !/n[ãa]o encontrad/i.test(err?.message ?? '')) return 'O pagamento com saldo ainda não está ativo na loja. Desligue "Usar saldo da carteira" para pagar com Pix.';
   if (/INSUFFICIENT_BALANCE/.test(text)) return 'Saldo insuficiente para esta compra. Adicione saldo ou pague com Pix.';
+  if (/TERMS_REQUIRED/.test(text)) return 'Aceite os Termos de Compra para continuar.';
+  if (/ACCOUNT_UNAVAILABLE|ACCOUNT_ALREADY_SOLD/.test(text)) return 'Esta conta não está mais disponível. Nada foi cobrado do seu saldo.';
+  if (/SUPPLIER_FAILED/.test(text)) return err?.data?.refunded ? 'O fornecedor recusou a compra agora. O valor voltou para o seu saldo.' : 'O fornecedor recusou a compra agora. Fale com o suporte no Discord para conferir seu saldo.';
+  if (/BELOW_COST/.test(text)) return 'Este cupom não pode ser usado nesta conta. Remova o cupom e tente de novo.';
+  if (/COUPON_MIN_PURCHASE/.test(text)) return 'O valor da compra é menor que o mínimo do cupom.';
+  if (/COUPON_NOT_ELIGIBLE/.test(text)) return 'Este cupom não vale para este jogo.';
   if (/COUPON_ALREADY_USED/.test(text)) return 'Você já usou este cupom em outra compra.';
   if (/COUPON_EXPIRED/.test(text)) return 'Este cupom expirou.';
   if (/COUPON_EXHAUSTED/.test(text)) return 'Este cupom atingiu o limite de usos.';
@@ -108,7 +129,7 @@ function Stepper({ step }: { step: Step }) {
             <span
               aria-current={on ? 'step' : undefined}
               className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${
-                on ? 'bg-brand text-white' : done ? 'bg-emerald-500/15 text-emerald-300' : 'border border-line text-zinc-500'
+                on ? 'bg-brand text-white' : done ? 'bg-mint/15 text-mint' : 'border border-line text-zinc-500'
               }`}
             >
               {done ? '✓' : n}
@@ -143,7 +164,7 @@ function Switch({ checked, onChange, disabled, label }: { checked: boolean; onCh
       aria-label={label}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative h-6 w-11 shrink-0 rounded-full transition disabled:cursor-not-allowed disabled:opacity-40 ${checked ? 'bg-emerald-500/80' : 'border border-line bg-bg'}`}
+      className={`relative h-6 w-11 shrink-0 rounded-full transition disabled:cursor-not-allowed disabled:opacity-40 ${checked ? 'bg-mint/80' : 'border border-line bg-bg'}`}
     >
       <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white transition ${checked ? 'left-[1.35rem]' : 'left-0.5 bg-zinc-400'}`} />
     </button>
@@ -163,25 +184,37 @@ export default function CheckoutPage({ account, game, resume, onCreated, onStatu
 
   const [step, setStep] = useState<Step>(resume ? 2 : 1);
   const [wantWallet, setWantWallet] = useState(false);
-  const [whatsapp, setWhatsapp] = useState(() => readLocal(WHATSAPP_KEY));
+  const [whatsapp, setWhatsapp] = useState(() => maskWhatsapp(readLocal(WHATSAPP_KEY)));
+  const [terms, setTerms] = useState(false);
+  const [tried, setTried] = useState(false);
 
-  // Cupom salvo na conta (aba Cupons). Vale na compra com saldo (regra da RPC wallet_purchase) e não se soma a outro.
-  const couponCode = profile?.active_coupon?.trim() || null;
-  const [coupon, setCoupon] = useState<{ state: 'none' | 'loading' | 'ok' | 'invalid'; percent: number; code: string | null }>({ state: 'none', percent: 0, code: null });
-  useEffect(() => {
-    if (!couponCode) {
-      setCoupon({ state: 'none', percent: 0, code: null });
-      return;
+  // Cupom: começa com o salvo na conta (aba Cupons) e pode ser trocado aqui. As regras ficam no banco.
+  const [couponInput, setCouponInput] = useState(profile?.active_coupon?.trim() ?? '');
+  const [coupon, setCoupon] = useState<{ state: 'none' | 'loading' | 'ok' | 'invalid'; check: CouponCheck | null; code: string | null }>({ state: 'none', check: null, code: null });
+  const applyCoupon = async (raw: string) => {
+    const code = raw.trim().toUpperCase();
+    if (!code) return;
+    setCoupon({ state: 'loading', check: null, code });
+    try {
+      const c = await checkCoupon(code, basePrice, game);
+      setCoupon({ state: c.ok ? 'ok' : 'invalid', check: c, code });
+    } catch {
+      setCoupon({ state: 'invalid', check: { ok: false, reason: 'not_found' }, code });
     }
-    let alive = true;
-    setCoupon({ state: 'loading', percent: 0, code: couponCode });
-    validateCoupon(couponCode)
-      .then((c) => alive && setCoupon(c ? { state: 'ok', percent: c.percent, code: c.code } : { state: 'invalid', percent: 0, code: couponCode }))
-      .catch(() => alive && setCoupon({ state: 'invalid', percent: 0, code: couponCode }));
-    return () => {
-      alive = false;
-    };
-  }, [couponCode]);
+  };
+  const removeCoupon = () => {
+    setCoupon({ state: 'none', check: null, code: null });
+    setCouponInput('');
+  };
+  const autoApplied = useRef(false);
+  useEffect(() => {
+    const saved = profile?.active_coupon?.trim();
+    if (autoApplied.current || !saved || resume) return;
+    autoApplied.current = true;
+    setCouponInput(saved);
+    applyCoupon(saved);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile?.active_coupon]);
 
   /* ------------------------------ Pix ------------------------------ */
 
@@ -194,7 +227,8 @@ export default function CheckoutPage({ account, game, resume, onCreated, onStatu
   const price = checkout ? checkoutPrice(checkout, basePrice) : basePrice;
 
   const balance = typeof profile?.wallet_balance === 'number' && Number.isFinite(profile.wallet_balance) ? profile.wallet_balance : 0;
-  const couponDiscount = basePrice !== null && coupon.state === 'ok' ? round2((basePrice * coupon.percent) / 100) : 0;
+  // Desconto calculado pelo banco (check_coupon_for). A cobrança final é refeita no servidor.
+  const couponDiscount = basePrice !== null && coupon.state === 'ok' ? round2(Math.min(basePrice, Math.max(0, coupon.check?.discount ?? 0))) : 0;
   const walletTotal = basePrice !== null ? round2(basePrice - couponDiscount) : null;
   const walletCovers = !resume && walletTotal !== null && walletTotal > 0 && balance >= walletTotal;
   const useWallet = wantWallet && walletCovers;
@@ -211,7 +245,7 @@ export default function CheckoutPage({ account, game, resume, onCreated, onStatu
     }
     creating.current = true;
     setPixError(null);
-    createCheckout(itemId, game, title)
+    createCheckout(itemId, game, title, { termsAccepted: terms, termsVersion: TERMS_VERSION })
       .then((c) => {
         if (!c || (!c.copyPaste && !c.qrCodeImage)) throw new ApiError('O Pix não foi gerado. Tente de novo.');
         const order: CheckoutResponse = { ...c, finalPrice: checkoutPrice(c, basePrice) };
@@ -256,7 +290,7 @@ export default function CheckoutPage({ account, game, resume, onCreated, onStatu
     setWalletBusy(true);
     setWalletError(null);
     try {
-      const res = await walletCheckout(itemId, game, title, coupon.state === 'ok' ? coupon.code : null);
+      const res = await walletCheckout(itemId, game, title, coupon.state === 'ok' ? coupon.code : null, { termsAccepted: terms, termsVersion: TERMS_VERSION });
       setWalletDone(res ?? { orderId: null, externalRef: null, originalPrice: basePrice, discount: couponDiscount, finalPrice: walletTotal, couponCode: null, percent: null, balance: null });
       setStep(3);
       refreshProfile().catch(() => undefined);
@@ -284,7 +318,9 @@ export default function CheckoutPage({ account, game, resume, onCreated, onStatu
   // Forma de pagamento escolhida ao confirmar (não muda se o saldo for atualizado no meio).
   const [method, setMethod] = useState<'pix' | 'wallet'>('pix');
   const confirm = () => {
-    writeLocal(WHATSAPP_KEY, whatsapp.trim());
+    setTried(true);
+    if (!terms || !whatsappOk(whatsapp)) return;
+    writeLocal(WHATSAPP_KEY, whatsapp.replace(/\D/g, ''));
     setStep(2);
     if (useWallet) {
       setMethod('wallet');
@@ -298,11 +334,15 @@ export default function CheckoutPage({ account, game, resume, onCreated, onStatu
   const qrSrc = qrImageSrc(checkout?.qrCodeImage ?? null);
   const payload = checkout?.copyPaste ?? (qrSrc ? null : checkout?.qrCodeImage ?? null);
   const backLabel = resume ? 'Voltar aos pedidos' : 'Voltar para a conta';
-  const pct = coupon.state === 'ok' ? coupon.percent : 0;
+  const pct = coupon.state === 'ok' && coupon.check?.kind !== 'fixed' ? coupon.check?.percent ?? 0 : 0;
+  const deadline = useMemo(() => pixDeadline(checkout), [checkout]);
+  const secondsLeft = useCountdown(deadline);
+  const expiredView = secondsLeft === 0 && !paid;
+  const [pixTab, setPixTab] = useState<'qr' | 'code'>('qr');
 
   const row = (label: ReactNode, value: string, tone = 'text-zinc-200') => (
     <div className="flex items-center justify-between gap-3 text-sm">
-      <dt className={tone === 'text-emerald-300' ? 'text-emerald-300' : 'text-zinc-400'}>{label}</dt>
+      <dt className={tone === 'text-mint' ? 'text-mint' : 'text-zinc-400'}>{label}</dt>
       <dd className={`font-semibold ${tone}`}>{value}</dd>
     </div>
   );
@@ -334,54 +374,73 @@ export default function CheckoutPage({ account, game, resume, onCreated, onStatu
                   <div>
                     <label htmlFor="co-wpp" className="mb-1.5 block text-xs font-semibold text-zinc-400">WhatsApp</label>
                     <div className="relative">
-                      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-emerald-400"><IconPhone /></span>
+                      <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-mint"><IconPhone /></span>
                       <input
                         id="co-wpp"
                         inputMode="tel"
                         autoComplete="tel"
                         placeholder="(11) 90000-0000"
                         value={whatsapp}
-                        maxLength={20}
-                        onChange={(e) => setWhatsapp(e.target.value.replace(/[^\d()+\s-]/g, ''))}
-                        className="w-full rounded-lg border border-line bg-bg py-2.5 pl-9 pr-3 text-sm text-white placeholder:text-zinc-600 focus:border-zinc-500 focus:outline-none"
+                        maxLength={16}
+                        aria-invalid={tried && !whatsappOk(whatsapp)}
+                        onChange={(e) => setWhatsapp(maskWhatsapp(e.target.value))}
+                        className="w-full rounded-lg border border-line bg-field py-2.5 pl-9 pr-3 text-sm text-white placeholder:text-zinc-600 focus:border-brand/60 focus:outline-none"
                       />
                     </div>
-                    <p className="mt-1.5 text-[11px] text-zinc-500">Opcional. Fica salvo só neste aparelho, para agilizar o suporte.</p>
+                    {tried && !whatsappOk(whatsapp) ? (
+                      <p role="alert" className="mt-1.5 text-[11px] text-red-300">Número incompleto. Use DDD + número, ou deixe em branco.</p>
+                    ) : (
+                      <p className="mt-1.5 text-[11px] text-muted">Opcional. Fica salvo só neste aparelho, para agilizar o suporte.</p>
+                    )}
                   </div>
                 </div>
               </Panel>
 
-              <Panel icon={<IconTicket />} title="Seu desconto exclusivo">
+              <Panel icon={<IconTicket />} title={coupon.state === 'ok' ? 'Seu desconto exclusivo' : 'Desconto'}>
                 <div className="space-y-3">
                   {coupon.state === 'ok' ? (
-                    <div className="flex items-start justify-between gap-3 rounded-xl border border-emerald-500/20 bg-emerald-500/[0.06] p-3.5">
+                    <div className="flex items-start justify-between gap-3 rounded-xl border border-mint/25 bg-mint/[0.06] p-3.5">
                       <div className="text-sm">
-                        <p className="font-semibold text-emerald-300">
-                          Desconto de {pct}% {useWallet ? 'aplicado automaticamente' : 'no pagamento com saldo'}
+                        <p className="font-semibold text-mint">
+                          {coupon.check?.kind === 'fixed' ? `Cupom de ${formatBRL(coupon.check?.amount_off ?? 0)}` : `Desconto de ${pct}%`} {useWallet ? 'aplicado' : 'no pagamento com saldo'}
                         </p>
-                        <p className="mt-0.5 text-xs text-zinc-400">Cupom {coupon.code} · cupons não se somam ao seu desconto.</p>
+                        <p className="mt-0.5 text-xs text-muted">
+                          Cupom <span className="font-mono text-zinc-200">{coupon.code}</span> · cupons não se somam.
+                          {!useWallet && ' O valor do Pix é definido pelo fornecedor, por isso o cupom vale no pagamento com saldo.'}
+                        </p>
                       </div>
-                      <span className="shrink-0 font-semibold text-emerald-300">−{formatBRL(couponDiscount)}</span>
+                      <div className="flex shrink-0 flex-col items-end gap-1">
+                        <span className="font-semibold text-mint">−{formatBRL(couponDiscount)}</span>
+                        <button type="button" onClick={removeCoupon} className="text-[11px] font-medium text-zinc-400 underline-offset-2 hover:text-white hover:underline">Remover</button>
+                      </div>
                     </div>
                   ) : (
-                    <div className="rounded-xl border border-line bg-bg p-3.5 text-sm text-zinc-400">
-                      {coupon.state === 'loading' ? (
-                        <span className="flex items-center gap-2"><Spinner className="h-4 w-4" /> Conferindo seu cupom…</span>
-                      ) : coupon.state === 'invalid' ? (
-                        <>O cupom <strong className="font-mono text-zinc-200">{coupon.code}</strong> não está mais válido.</>
-                      ) : (
-                        <>Nenhum cupom ativo. Valide um na aba Cupons de Minha conta. Cupons não se somam.</>
-                      )}
+                    <div>
+                      <label htmlFor="co-coupon" className="mb-1.5 block text-xs font-medium text-muted">Tem um cupom de desconto?</label>
+                      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); applyCoupon(couponInput); }}>
+                        <input
+                          id="co-coupon"
+                          value={couponInput}
+                          onChange={(e) => setCouponInput(e.target.value.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 40))}
+                          placeholder="Digite o código"
+                          disabled={Boolean(resume)}
+                          className="min-w-0 flex-1 rounded-lg border border-line bg-field px-3 py-2.5 font-mono text-sm uppercase text-white placeholder:font-sans placeholder:normal-case placeholder:text-zinc-600 focus:border-brand/60 focus:outline-none disabled:opacity-50"
+                        />
+                        <button type="submit" disabled={!couponInput.trim() || coupon.state === 'loading' || Boolean(resume)} className="rounded-lg border border-line px-4 text-sm font-semibold text-zinc-200 transition hover:border-zinc-500 hover:text-white disabled:opacity-40">
+                          {coupon.state === 'loading' ? <Spinner className="h-4 w-4" /> : 'Aplicar'}
+                        </button>
+                      </form>
+                      {coupon.state === 'invalid' && coupon.check && <p role="alert" className="mt-1.5 text-xs text-red-300">{couponReason(coupon.check)}</p>}
                     </div>
                   )}
 
-                  <div className={`flex items-center justify-between gap-4 rounded-xl border p-3.5 ${useWallet ? 'border-emerald-500/20 bg-emerald-500/[0.06]' : 'border-line bg-bg'}`}>
+                  <div className={`flex items-center justify-between gap-4 rounded-xl border p-3.5 ${useWallet ? 'border-mint/20 bg-mint/[0.06]' : 'border-line bg-bg'}`}>
                     <div className="flex min-w-0 items-center gap-3">
                       <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line bg-card text-zinc-300"><IconWallet /></span>
                       <div className="min-w-0 text-sm">
                         <p className="font-semibold text-white">
                           Usar saldo da carteira
-                          {walletCovers && <span className="font-semibold text-emerald-300"> · cobre 100%</span>}
+                          {walletCovers && <span className="font-semibold text-mint"> · cobre 100%</span>}
                         </p>
                         <p className="text-xs text-zinc-400">
                           Disponível: <strong className="text-zinc-200">{formatBRL(balance)}</strong>
@@ -443,37 +502,60 @@ export default function CheckoutPage({ account, game, resume, onCreated, onStatu
                 </div>
               )}
 
-              {checkout && !failed && (
-                <div className="grid gap-5 sm:grid-cols-[auto_minmax(0,1fr)]">
-                  <div className="mx-auto w-fit rounded-xl bg-white p-3">
-                    {qrSrc ? <img src={qrSrc} alt="QR Code do Pix" className="h-48 w-48" /> : payload ? <QRCodeSVG value={payload} size={192} /> : null}
-                  </div>
-                  <div className="min-w-0 space-y-3">
-                    {payload && (
-                      <>
-                        <p className="max-h-20 overflow-y-auto break-all rounded-lg border border-line bg-bg p-3 font-mono text-xs text-zinc-400">{payload}</p>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            if (await copyText(payload)) {
-                              setCopied(true);
-                              setTimeout(() => setCopied(false), 2000);
-                            }
-                          }}
-                          className="w-full rounded-xl bg-brand px-5 py-3 text-sm font-semibold text-white transition hover:bg-brand-light hover:text-bg"
-                        >
-                          {copied ? 'Código copiado' : 'Copiar código Pix'}
+              {checkout && !failed && expiredView && (
+                <div className="space-y-4 rounded-xl border border-line bg-bg p-5 text-center">
+                  <p className="text-base font-semibold text-white">Pix expirado</p>
+                  <p className="text-sm text-muted">O prazo de {PIX_WINDOW_MINUTES} minutos terminou. Se você já pagou, aguarde: continuamos conferindo e o pedido é liberado assim que o pagamento for confirmado.</p>
+                  <p role="status" className="flex items-center justify-center gap-2 text-xs text-muted"><Spinner className="h-3.5 w-3.5" /> Conferindo pagamento…</p>
+                  <button type="button" onClick={onClose} className="rounded-xl border border-line px-5 py-2.5 text-sm font-semibold text-zinc-200 transition hover:border-zinc-500">Voltar</button>
+                </div>
+              )}
+
+              {checkout && !failed && !expiredView && (
+                <div className="space-y-4">
+                  {checkout.reused && <p className="rounded-lg border border-line bg-bg px-3 py-2 text-xs text-muted">Você já tinha um Pix aberto para esta conta. Mostramos o mesmo pagamento.</p>}
+                  <div className="flex items-center justify-between gap-3">
+                    <div role="tablist" aria-label="Forma de pagar o Pix" className="flex rounded-lg border border-line bg-field p-0.5">
+                      {([['qr', 'QR Code'], ['code', 'Copia e Cola']] as const).map(([k, label]) => (
+                        <button key={k} type="button" role="tab" aria-selected={pixTab === k} onClick={() => setPixTab(k)} className={`rounded-md px-3 py-1.5 text-xs font-semibold transition ${pixTab === k ? 'bg-card text-white shadow-soft' : 'text-zinc-400 hover:text-zinc-200'}`}>
+                          {label}
                         </button>
-                      </>
+                      ))}
+                    </div>
+                    {secondsLeft !== null && (
+                      <p className={`font-mono text-sm font-semibold tabular-nums ${secondsLeft < 120 ? 'text-amber-300' : 'text-zinc-200'}`} aria-label="Tempo restante para pagar">
+                        {String(Math.floor(secondsLeft / 60)).padStart(2, '0')}:{String(secondsLeft % 60).padStart(2, '0')}
+                      </p>
                     )}
-                    <p role="status" aria-live="polite" className="flex items-center gap-2 text-sm text-zinc-300">
-                      <Spinner className="h-4 w-4" /> Aguardando pagamento. Verificamos a cada 5 segundos.
-                    </p>
-                    {pollError && <p className="text-xs text-zinc-500">Falha ao verificar agora, tentando de novo: {pollError}</p>}
-                    <p className="text-xs text-zinc-500">
-                      O Pix vale por 30 minutos{checkout.expiresAt ? ` (até ${new Date(checkout.expiresAt).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })})` : ''}. Pode sair desta tela: o pedido continua em Minhas compras.
-                    </p>
                   </div>
+
+                  {pixTab === 'qr' ? (
+                    <div className="mx-auto w-fit rounded-xl bg-white p-3">
+                      {qrSrc ? <img src={qrSrc} alt="QR Code do Pix" className="h-52 w-52" /> : payload ? <QRCodeSVG value={payload} size={208} /> : <p className="p-6 text-sm text-zinc-700">QR indisponível. Use o Copia e Cola.</p>}
+                    </div>
+                  ) : (
+                    payload ? <p className="max-h-28 overflow-y-auto break-all rounded-lg border border-line bg-bg p-3 font-mono text-xs text-zinc-300">{payload}</p> : <p className="text-sm text-muted">Código indisponível. Use o QR Code.</p>
+                  )}
+
+                  {payload && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        if (await copyText(payload)) {
+                          setCopied(true);
+                          setTimeout(() => setCopied(false), 2000);
+                        }
+                      }}
+                      className="w-full rounded-xl bg-brand px-5 py-3 text-sm font-semibold text-white transition hover:bg-brand-dark"
+                    >
+                      {copied ? 'Código copiado' : 'Copiar código Pix'}
+                    </button>
+                  )}
+                  <p role="status" aria-live="polite" className="flex items-center gap-2 text-sm text-zinc-300">
+                    <Spinner className="h-4 w-4" /> Aguardando pagamento. A confirmação é automática.
+                  </p>
+                  {pollError && <p className="text-xs text-muted">Falha ao verificar agora, tentando de novo.</p>}
+                  <p className="text-xs text-muted">Pode sair desta tela: o pedido continua em Minhas compras, com o mesmo Pix.</p>
                 </div>
               )}
             </Panel>
@@ -531,21 +613,37 @@ export default function CheckoutPage({ account, game, resume, onCreated, onStatu
 
             <dl className="mt-4 space-y-2.5">
               {row('Subtotal', formatBRL(price))}
-              {row(discount > 0 ? `Desconto (${pct}%)` : 'Desconto', discount > 0 ? `−${formatBRL(discount)}` : formatBRL(0), discount > 0 ? 'text-emerald-300' : 'text-zinc-400')}
-              {row('Saldo da carteira', walletUsed > 0 ? `−${formatBRL(walletUsed)}` : formatBRL(0), walletUsed > 0 ? 'text-emerald-300' : 'text-zinc-400')}
+              {discount > 0 && row(pct ? `Desconto (${pct}%)` : 'Desconto', `−${formatBRL(discount)}`, 'text-mint')}
+              {walletUsed > 0 && row('Saldo da carteira', `−${formatBRL(walletUsed)}`, 'text-mint')}
             </dl>
 
             <div className="mt-4 flex items-end justify-between gap-3 border-t border-line pt-4">
               <span className="text-sm font-semibold text-zinc-300">Total a pagar</span>
-              <span className="text-2xl font-bold text-emerald-300">{price === null ? 'No Pix' : formatBRL(toPay)}</span>
+              <span className="text-2xl font-bold text-white">{price === null ? 'No Pix' : formatBRL(toPay)}</span>
             </div>
 
+            {step === 1 && (
+              <label className="mt-4 flex cursor-pointer items-start gap-2.5 text-xs leading-relaxed text-zinc-300">
+                <input
+                  type="checkbox"
+                  checked={terms}
+                  onChange={(e) => setTerms(e.target.checked)}
+                  aria-invalid={tried && !terms}
+                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-line bg-field accent-[#8965E8]"
+                />
+                <span>
+                  Li e concordo com os{' '}
+                  <a href="#/termos" target="_blank" rel="noopener" className="font-semibold text-brand-light underline-offset-2 hover:underline">Termos de Compra</a>.
+                </span>
+              </label>
+            )}
+            {step === 1 && tried && !terms && <p role="alert" className="mt-1.5 text-[11px] text-red-300">Aceite os Termos de Compra para continuar.</p>}
             {step === 1 && (
               <button
                 type="button"
                 onClick={confirm}
-                disabled={coupon.state === 'loading'}
-                className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-500 px-6 py-3.5 text-base font-semibold text-emerald-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={coupon.state === 'loading' || !terms}
+                className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-6 py-3.5 text-base font-semibold text-white transition hover:bg-brand-dark disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {useWallet ? <><IconWallet /> Pagar com saldo</> : 'Pagar com Pix'}
               </button>

@@ -14,11 +14,11 @@ export default function Hero({ onSelect }: Props) {
         Pague com Pix, receba na hora
       </p>
 
-      <h1 id="hero-title" className="mt-5 font-display text-4xl font-bold tracking-tight sm:text-5xl">
-        Kauan Store
+      <h1 id="hero-title" className="mt-5 text-4xl font-bold tracking-tight sm:text-5xl">
+        Encontre sua conta
       </h1>
-      <p className="mx-auto mt-3 max-w-xl text-sm text-zinc-400 sm:text-base">
-        Contas de Valorant, Fortnite, Roblox e mais. Escolha o jogo e filtre por skin, elo e preço.
+      <p className="mx-auto mt-3 max-w-xl text-sm text-muted sm:text-base">
+        Contas de VALORANT, Fortnite, Roblox, League of Legends e mais, com entrega automática na Kauan Store.
       </p>
 
       <nav aria-label="Atalhos de jogos" className="mt-8 flex flex-wrap justify-center gap-2">
