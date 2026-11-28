@@ -110,7 +110,8 @@ export default function App() {
 
   const userId = user?.id ?? null;
   useEffect(() => {
-    if (!userId) {
+    const client = supabase;
+    if (!userId || !client) {
       setOrders([]);
       setFavorites([]);
       return;
@@ -118,7 +119,7 @@ export default function App() {
     reloadData();
 
     // Tempo real: favoritos e pedidos mudam na tela assim que mudam no banco.
-    const channel = supabase
+    const channel = client
       .channel(`kauan-${userId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'user_favorites', filter: `user_id=eq.${userId}` }, () => {
         listFavorites().then(setFavorites).catch(() => undefined);
@@ -128,7 +129,7 @@ export default function App() {
       })
       .subscribe();
     return () => {
-      supabase.removeChannel(channel);
+      client.removeChannel(channel);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
@@ -361,8 +362,8 @@ export default function App() {
   };
 
   const openFavorite = (f: DbFavorite) => {
-    const s = f.snapshot ?? {};
-    const acc = { ...s, id: f.item_id, item_id: f.item_id, price: typeof s.price === 'number' ? s.price : null } as Account;
+    const snapshot = f.snapshot;
+    const acc: Account = { ...snapshot, id: f.item_id, item_id: f.item_id, price: typeof snapshot?.price === 'number' ? snapshot.price : null };
     openGame(f.game);
     openAccount(acc);
   };
