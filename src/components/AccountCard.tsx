@@ -74,7 +74,7 @@ function CardMedia({ account, game, image }: { account: Account; game: GameSlug;
   const preview = getPreviewImages(account, 8);
   if (game === 'valorant' && preview.urls.length >= 2) {
     // Armas ficam melhor inteiras (contain) numa grade 3×2.
-    return <PhotoGrid urls={preview.urls} total={preview.total} cols={3} max={6} contain />;
+    return <PhotoGrid urls={preview.urls} total={preview.total} cols={4} max={8} contain />;
   }
   if (game === 'fortnite' && preview.urls.length >= 2) {
     return <PhotoGrid urls={preview.urls} total={preview.total} cols={4} max={8} />;
@@ -98,21 +98,25 @@ export default function AccountCard({ account, game, onOpen, favorite, onFavorit
     phoneOf(account) === true ? 'Telefone' : null,
   ].filter((x): x is string => Boolean(x));
 
-  // Emblemas sobre a mídia (Valorant: região, elo, skins e facas).
+  // Emblemas sobre a mídia: em cima conta/região/elo; embaixo skins e facas (Valorant).
   const stat = (k: string) => allStats.find((s) => s.kind === k);
-  const overlay: string[] = [];
+  const top: { text: string; tone?: 'elo' }[] = [];
+  const bottom: string[] = [];
   if (game === 'valorant') {
-    const region = regionOf(account).label ?? stat('region')?.value;
-    if (region) overlay.push(region);
+    const r = regionOf(account);
+    const region = r.key ? r.key.toUpperCase() : stat('region')?.value;
+    if (region) top.push({ text: region });
     const rank = stat('rank')?.value;
-    if (rank) overlay.push(rank);
+    if (rank) top.push({ text: rank, tone: 'elo' });
     const skins = stat('skins');
-    if (skins) overlay.push(`${skins.value} skins`);
+    if (skins) bottom.push(`${skins.value} skins`);
     const knives = stat('knives');
-    if (knives && (knives.raw ?? 0) > 0) overlay.push(`${knives.value} ${knives.raw === 1 ? 'faca' : 'facas'}`);
+    if (knives && (knives.raw ?? 0) > 0) bottom.push(`${knives.value} ${knives.raw === 1 ? 'faca' : 'facas'}`);
   } else if (game === 'fortnite') {
     const lvl = stat('level');
-    if (lvl) overlay.push(`Lvl ${lvl.value}`);
+    if (lvl) top.push({ text: `Lvl ${lvl.value}` });
+    const skins = stat('skins');
+    if (skins) bottom.push(`${skins.value} skins`);
   }
 
   const showTags = stats.length === 0 && tags.length > 0;
@@ -125,11 +129,27 @@ export default function AccountCard({ account, game, onOpen, favorite, onFavorit
         </button>
 
         <div className="pointer-events-none absolute inset-x-2 top-2 flex flex-wrap items-start gap-1">
-          <span className={chip}>{sold ? 'Vendida' : 'Full Acesso'}</span>
-          {overlay.map((t) => (
-            <span key={t} className={chip}>{t}</span>
+          <span className={`${chip} inline-flex items-center gap-1`}>
+            {!sold && (
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" strokeLinejoin="round" className="text-emerald-400" aria-hidden="true">
+                <path d="M5 12l5 5 9-10" />
+              </svg>
+            )}
+            {sold ? 'Vendida' : 'Full Acesso'}
+          </span>
+          {top.map((t) => (
+            <span key={t.text} className={t.tone === 'elo' ? 'rounded-md bg-[#2a1f4d]/90 px-2 py-0.5 text-[11px] font-semibold text-[#c9b8ff] backdrop-blur' : chip}>
+              {t.text}
+            </span>
           ))}
         </div>
+        {bottom.length > 0 && (
+          <div className="pointer-events-none absolute bottom-2 left-2 flex gap-1">
+            {bottom.map((t) => (
+              <span key={t} className={chip}>{t}</span>
+            ))}
+          </div>
+        )}
 
         <FavoriteButton active={favorite} onToggle={() => onFavorite(account)} className="absolute bottom-2 right-2 h-8 w-8" />
       </div>
