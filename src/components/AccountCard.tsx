@@ -1,0 +1,184 @@
+import GameCover from './GameCover';
+import FavoriteButton from './FavoriteButton';
+import SafeImage, { ImagePlaceholder } from './SafeImage';
+import { emailOf, phoneOf, regionOf, twoFactorOf } from '../lib/valorant';
+import { cardStats, getAccountStats, getPreviewImages, looksUnavailable } from '../lib/account';
+import { formatBRL, getAccountMeta } from '../lib/format';
+import { priceOf } from '../lib/catalog';
+import { robloxAvatar } from '../lib/roblox';
+import { gameInfo } from '../lib/games';
+import type { Account, GameSlug } from '../types';
+
+interface Props {
+  account: Account;
+  game: GameSlug;
+  onOpen: (a: Account) => void;
+  favorite: boolean;
+  onFavorite: (a: Account) => void;
+}
+
+const chip = 'rounded-md bg-black/70 px-2 py-0.5 text-[11px] font-semibold text-zinc-100 backdrop-blur';
+
+/** Grade de fotos (skins/armas) com "+N" na última célula quando há mais itens. */
+function PhotoGrid({ urls, total, cols, max, contain }: { urls: string[]; total: number; cols: 3 | 4; max: number; contain?: boolean }) {
+  const cells = urls.slice(0, max);
+  const extra = Math.max(0, total - cells.length);
+  return (
+    <div className={`grid aspect-[16/10] gap-1 bg-bg p-1.5 ${cols === 4 ? 'grid-cols-4 grid-rows-2' : 'grid-cols-3 grid-rows-2'}`}>
+      {cells.map((u, i) => {
+        const last = i === cells.length - 1 && extra > 0;
+        return (
+          <div key={`${u}-${i}`} className="relative overflow-hidden rounded-md bg-[#12141a]">
+            <SafeImage src={u} className={`h-full w-full ${contain ? 'object-contain p-1' : 'object-cover'}`} fallback={<ImagePlaceholder />} />
+            {last && (
+              <span className="absolute inset-0 flex items-center justify-center bg-black/70 text-sm font-bold text-white">
+                +{extra.toLocaleString('pt-BR')}
+              </span>
+            )}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function CoverFallback({ game, image }: { game: GameSlug; image: string | null }) {
+  return (
+    <div className="relative aspect-[16/10] w-full overflow-hidden bg-bg">
+      <SafeImage
+        src={image}
+        fallback={
+          <div className="h-full w-full opacity-60">
+            <GameCover game={game} iconClassName="text-5xl" />
+          </div>
+        }
+      />
+    </div>
+  );
+}
+
+function CardMedia({ account, game, image }: { account: Account; game: GameSlug; image: string | null }) {
+  if (game === 'roblox') {
+    const avatar = robloxAvatar(account) ?? image;
+    return (
+      <div className="flex aspect-[16/10] w-full items-center justify-center bg-[#0E1014]">
+        <SafeImage
+          src={avatar}
+          className="h-[88%] w-auto max-w-[70%] object-contain"
+          fallback={<div className="h-full w-full opacity-60"><GameCover game={game} iconClassName="text-5xl" /></div>}
+        />
+      </div>
+    );
+  }
+
+  const preview = getPreviewImages(account, 8);
+  if (game === 'valorant' && preview.urls.length >= 2) {
+    // Armas ficam melhor inteiras (contain) numa grade 3×2.
+    return <PhotoGrid urls={preview.urls} total={preview.total} cols={3} max={6} contain />;
+  }
+  if (game === 'fortnite' && preview.urls.length >= 2) {
+    return <PhotoGrid urls={preview.urls} total={preview.total} cols={4} max={8} />;
+  }
+  if (preview.urls.length >= 4) return <PhotoGrid urls={preview.urls} total={preview.total} cols={4} max={8} />;
+  return <CoverFallback game={game} image={image} />;
+}
+
+export default function AccountCard({ account, game, onOpen, favorite, onFavorite }: Props) {
+  const { title, image, tags } = getAccountMeta(account);
+  const info = gameInfo(game);
+  const allStats = getAccountStats(account, undefined, game);
+  const stats = cardStats(allStats, game);
+  const sold = looksUnavailable(account);
+  const price = priceOf(account);
+  const email = emailOf(account);
+
+  const security = [
+    email === 'og' ? 'E-mail OG' : email === 'included' ? 'E-mail incluso' : null,
+    twoFactorOf(account) === true ? '2FA' : null,
+    phoneOf(account) === true ? 'Telefone' : null,
+  ].filter((x): x is string => Boolean(x));
+
+  // Emblemas sobre a mídia (Valorant: região, elo, skins e facas).
+  const stat = (k: string) => allStats.find((s) => s.kind === k);
+  const overlay: string[] = [];
+  if (game === 'valorant') {
+    const region = regionOf(account).label ?? stat('region')?.value;
+    if (region) overlay.push(region);
+    const rank = stat('rank')?.value;
+    if (rank) overlay.push(rank);
+    const skins = stat('skins');
+    if (skins) overlay.push(`${skins.value} skins`);
+    const knives = stat('knives');
+    if (knives && (knives.raw ?? 0) > 0) overlay.push(`${knives.value} ${knives.raw === 1 ? 'faca' : 'facas'}`);
+  } else if (game === 'fortnite') {
+    const lvl = stat('level');
+    if (lvl) overlay.push(`Lvl ${lvl.value}`);
+  }
+
+  const showTags = stats.length === 0 && tags.length > 0;
+
+  return (
+    <article className={`group flex flex-col overflow-hidden rounded-2xl border border-line bg-card transition hover:border-zinc-600 ${sold ? 'opacity-70' : ''}`}>
+      <div className="relative">
+        <button type="button" onClick={() => onOpen(account)} className="block w-full text-left" aria-label={`Ver detalhes: ${title}`}>
+          <CardMedia account={account} game={game} image={image} />
+        </button>
+
+        <div className="pointer-events-none absolute inset-x-2 top-2 flex flex-wrap items-start gap-1">
+          <span className={chip}>{sold ? 'Vendida' : 'Full Acesso'}</span>
+          {overlay.map((t) => (
+            <span key={t} className={chip}>{t}</span>
+          ))}
+        </div>
+
+        <FavoriteButton active={favorite} onToggle={() => onFavorite(account)} className="absolute bottom-2 right-2 h-8 w-8" />
+      </div>
+
+      <div className="flex flex-1 flex-col gap-3 p-4">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">{info.label}</p>
+          <h3 className="mt-0.5 line-clamp-2 text-sm font-bold leading-snug text-white">{title}</h3>
+        </div>
+
+        {security.length > 0 && (
+          <ul className="flex flex-wrap gap-1.5" aria-label="Segurança">
+            {security.map((t) => (
+              <li key={t} className="rounded-md border border-line bg-bg px-2 py-0.5 text-[11px] font-semibold text-zinc-300">{t}</li>
+            ))}
+          </ul>
+        )}
+
+        {stats.length > 0 && (
+          <ul className={`grid gap-1.5 ${stats.length === 3 ? 'grid-cols-3' : 'grid-cols-2 sm:grid-cols-4'}`} aria-label="Resumo da conta">
+            {stats.map((s) => (
+              <li key={s.kind} className="rounded-xl border border-line bg-bg px-2 py-2 text-center">
+                <p className="truncate text-sm font-bold text-white">{s.value}</p>
+                <p className="truncate text-[11px] text-zinc-500">{s.label}</p>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        {showTags && (
+          <ul className="flex flex-wrap gap-1.5">
+            {tags.map((t) => (
+              <li key={t} className="rounded-md border border-line bg-bg px-2 py-1 text-xs text-zinc-300">{t}</li>
+            ))}
+          </ul>
+        )}
+
+        <div className="mt-auto flex items-center justify-between gap-3 border-t border-line pt-3">
+          <p className="text-xl font-bold text-white">{formatBRL(price)}</p>
+          <button
+            type="button"
+            onClick={() => onOpen(account)}
+            disabled={sold}
+            className="rounded-lg bg-pix px-4 py-2 text-sm font-semibold text-white transition hover:bg-pix-dark disabled:cursor-not-allowed disabled:bg-zinc-700 disabled:text-zinc-400"
+          >
+            {sold ? 'Indisponível' : 'Ver conta'}
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}
